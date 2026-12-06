@@ -14,7 +14,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { TocSidebar } from '../components/TocSidebar';
 import type { TocHeading, ViewerProps } from '../types';
 import { copyToClipboard } from '../utils/clipboard';
-import { extractLegacyDocText, parseDocxToReader } from '../utils/docParser';
+import {
+  detectRichDocFormat,
+  extractLegacyDocText,
+  parseDocxToReader,
+  parseOdtToReader,
+  parseRtfToReader,
+} from '../utils/docParser';
 import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/domSearch';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 
@@ -42,6 +48,10 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
   const marksRef = useRef<HTMLElement[]>([]);
 
   const isLegacyDoc = tab.kind === 'doc';
+  const richSubtype = useMemo(
+    () => (isLegacyDoc ? 'doc' : detectRichDocFormat(tab.buffer, tab.name)),
+    [isLegacyDoc, tab.buffer, tab.name]
+  );
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 900px)');
@@ -52,19 +62,32 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
+  useEffect(() => {
+    if (richSubtype !== 'docx') {
+      setMode('reader');
+    }
+  }, [tab.id, richSubtype]);
+
   const legacyParagraphs = useMemo(() => {
     if (!isLegacyDoc) return [];
     return extractLegacyDocText(tab.buffer);
   }, [isLegacyDoc, tab.buffer]);
 
-  // Parse .docx for Reader Mode
+  // Parse .docx / .odt / .rtf for Reader Mode
   useEffect(() => {
     if (isLegacyDoc) return;
     let cancelled = false;
     setReaderLoading(true);
     setError(null);
 
-    parseDocxToReader(tab.buffer.slice(0))
+    const run =
+      richSubtype === 'rtf'
+        ? Promise.resolve().then(() => parseRtfToReader(tab.buffer))
+        : richSubtype === 'odt'
+        ? parseOdtToReader(tab.buffer)
+        : parseDocxToReader(tab.buffer.slice(0));
+
+    run
       .then((res) => {
         if (cancelled) return;
         setReaderHtml(res.html);
@@ -74,18 +97,18 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Failed to parse Word document');
+        setError(err instanceof Error ? err.message : 'Failed to parse document');
         setReaderLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [tab.id, tab.buffer, isLegacyDoc]);
+  }, [tab.id, tab.buffer, isLegacyDoc, richSubtype]);
 
   // Render .docx for Original Word Layout Mode
   useEffect(() => {
-    if (isLegacyDoc || mode !== 'original') return;
+    if (richSubtype !== 'docx' || mode !== 'original') return;
     const container = originalContainerRef.current;
     if (!container) return;
 
@@ -121,11 +144,10 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
       cancelled = true;
       setOriginalLoading(false);
     };
-  }, [tab.id, tab.buffer, isLegacyDoc, mode]);
+  }, [tab.id, tab.buffer, richSubtype, mode]);
 
   const isLoading = mode === 'reader' ? readerLoading : originalLoading;
 
-  // Apply in-document DOM search highlights
   useEffect(() => {
     const targetEl =
       isLegacyDoc || mode === 'reader'
@@ -195,7 +217,7 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
     <div className="dv-doc-wrap">
       <div className="dv-toolbar">
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 200 }}>
-          {!isLegacyDoc ? (
+          {richSubtype === 'docx' ? (
             <div className="dv-segmented" role="tablist" aria-label="Word view">
               <button
                 type="button"
@@ -219,7 +241,13 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
               </button>
             </div>
           ) : (
-            <span className="dv-stat-pill">Legacy Word (.doc)</span>
+            <span className="dv-stat-pill">
+              {richSubtype === 'odt'
+                ? 'OpenDocument (.odt)'
+                : richSubtype === 'rtf'
+                ? 'Rich Text (.rtf)'
+                : 'Legacy Word (.doc)'}
+            </span>
           )}
 
           {!isLegacyDoc && mode === 'reader' && headings.length > 0 && (

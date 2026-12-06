@@ -1,7 +1,7 @@
 {
   "name": "File Viewer Online",
   "short_name": "File Viewer",
-  "description": "Open and inspect CSV, JSON, LOG, Word and Markdown files locally in your browser. Nothing is uploaded.",
+  "description": "Open and inspect spreadsheets, PDF, Office docs, images, audio, video, JSON, LOG, Markdown, code and ZIP archives locally in your browser. Nothing is uploaded.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -20,12 +20,24 @@
       "action": "./",
       "accept": {
         "text/csv": [".csv", ".tsv", ".tab"],
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
-        "application/json": [".json", ".jsonl", ".ndjson", ".geojson"],
-        "text/markdown": [".md", ".markdown"],
-        "text/plain": [".log", ".txt", ".yaml", ".yml", ".toml", ".xml", ".sql", ".py", ".ts", ".js"],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx", ".xlsm"],
+        "application/vnd.oasis.opendocument.spreadsheet": [".ods"],
+        "application/pdf": [".pdf"],
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+        "application/vnd.oasis.opendocument.text": [".odt"],
+        "application/rtf": [".rtf"],
         "application/msword": [".doc"],
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
+        "application/json": [".json", ".jsonl", ".ndjson", ".geojson"],
+        "text/markdown": [".md", ".markdown", ".mdx"],
+        "text/html": [".html", ".htm"],
+        "text/plain": [".log", ".txt", ".yaml", ".yml", ".toml", ".xml", ".sql", ".py", ".ts", ".js", ".srt", ".vtt"],
+        "text/calendar": [".ics", ".ical"],
+        "text/vcard": [".vcf", ".vcard"],
+        "message/rfc822": [".eml"],
+        "image/*": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif", ".svg"],
+        "audio/*": [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac", ".opus"],
+        "video/*": [".mp4", ".webm", ".mov", ".m4v", ".ogv"],
         "application/zip": [".zip"]
       }
     }

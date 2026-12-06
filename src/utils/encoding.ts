@@ -5,6 +5,8 @@ export interface DecodedText {
   encoding: string;
 }
 
+const SAMPLE_LIMIT = 65536;
+
 function countCjk(text: string): number {
   let count = 0;
   const limit = Math.min(text.length, 4000);
@@ -28,6 +30,78 @@ function countReplacementChars(text: string): number {
   return count;
 }
 
+function trimIncompleteUtf8Tail(bytes: Uint8Array): Uint8Array {
+  let end = bytes.length;
+  if (end === 0) return bytes;
+
+  // Walk back up to 3 continuation bytes to see if there's an incomplete trailing char
+  let back = 0;
+  while (back < 3 && end - 1 - back >= 0 && (bytes[end - 1 - back] & 0xc0) === 0x80) {
+    back += 1;
+  }
+
+  const leadIdx = end - 1 - back;
+  if (leadIdx >= 0) {
+    const lead = bytes[leadIdx];
+    let expectedLen = 1;
+    if ((lead & 0xe0) === 0xc0) expectedLen = 2;
+    else if ((lead & 0xf0) === 0xe0) expectedLen = 3;
+    else if ((lead & 0xf8) === 0xf0) expectedLen = 4;
+
+    if (expectedLen > 1 && end - leadIdx < expectedLen) {
+      end = leadIdx;
+    }
+  }
+
+  return end === bytes.length ? bytes : bytes.subarray(0, end);
+}
+
+export function detectEncodingFromBytes(bytes: Uint8Array): {
+  encoding: string;
+  decoderLabel: string;
+  bomOffset: number;
+} {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return { encoding: 'UTF-8 BOM', decoderLabel: 'utf-8', bomOffset: 3 };
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return { encoding: 'UTF-16LE', decoderLabel: 'utf-16le', bomOffset: 2 };
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return { encoding: 'UTF-16BE', decoderLabel: 'utf-16be', bomOffset: 2 };
+  }
+
+  const isTruncated = bytes.length > SAMPLE_LIMIT;
+  const rawSample = isTruncated ? bytes.subarray(0, SAMPLE_LIMIT) : bytes;
+  const utf8Sample = isTruncated ? trimIncompleteUtf8Tail(rawSample) : rawSample;
+
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(utf8Sample);
+    return { encoding: 'UTF-8', decoderLabel: 'utf-8', bomOffset: 0 };
+  } catch {
+    // Fallback to GB18030 vs Windows-1252 heuristic on sample only
+  }
+
+  try {
+    const gbText = new TextDecoder('gb18030', { fatal: false }).decode(rawSample);
+    const gbCjk = countCjk(gbText);
+    const gbBad = countReplacementChars(gbText);
+
+    if (gbCjk > 0 && gbBad <= 2) {
+      return { encoding: 'GB18030 / GBK', decoderLabel: 'gb18030', bomOffset: 0 };
+    }
+  } catch {
+    // Ignore if gb18030 unsupported
+  }
+
+  return { encoding: 'Windows-1252', decoderLabel: 'windows-1252', bomOffset: 0 };
+}
+
+export function detectEncodingLabel(buffer: ArrayBuffer): string {
+  const sample = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, SAMPLE_LIMIT));
+  return detectEncodingFromBytes(sample).encoding;
+}
+
 export function decodeBuffer(
   buffer: ArrayBuffer,
   choice: EncodingChoice = 'auto'
@@ -42,55 +116,11 @@ export function decodeBuffer(
     };
   }
 
-  // BOM checks
-  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
-    return {
-      text: new TextDecoder('utf-8').decode(bytes.subarray(3)),
-      encoding: 'UTF-8 BOM',
-    };
-  }
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-    return {
-      text: new TextDecoder('utf-16le').decode(bytes.subarray(2)),
-      encoding: 'UTF-16LE',
-    };
-  }
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    return {
-      text: new TextDecoder('utf-16be').decode(bytes.subarray(2)),
-      encoding: 'UTF-16BE',
-    };
-  }
-
-  // Strict UTF-8 check
-  try {
-    const utf8Text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return {
-      text: utf8Text,
-      encoding: 'UTF-8',
-    };
-  } catch {
-    // Fallback to GB18030 vs Windows-1252 heuristic
-  }
-
-  try {
-    const gbText = new TextDecoder('gb18030', { fatal: false }).decode(bytes);
-    const gbCjk = countCjk(gbText);
-    const gbBad = countReplacementChars(gbText);
-
-    if (gbCjk > 0 && gbBad <= 2) {
-      return {
-        text: gbText,
-        encoding: 'GB18030 / GBK',
-      };
-    }
-  } catch {
-    // Ignore if gb18030 unsupported
-  }
-
+  const detected = detectEncodingFromBytes(bytes);
+  const slice = detected.bomOffset > 0 ? bytes.subarray(detected.bomOffset) : bytes;
   return {
-    text: new TextDecoder('windows-1252', { fatal: false }).decode(bytes),
-    encoding: 'Windows-1252',
+    text: new TextDecoder(detected.decoderLabel, { fatal: false }).decode(slice),
+    encoding: detected.encoding,
   };
 }
 

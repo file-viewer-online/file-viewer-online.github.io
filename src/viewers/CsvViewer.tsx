@@ -4,8 +4,10 @@ import {
   ArrowUp,
   ArrowUpDown,
   ChevronDown,
+  ChevronUp,
   Copy,
   Download,
+  ExternalLink,
   Rows3,
   Search,
   Table2,
@@ -19,6 +21,7 @@ import {
   buildTableFromRawRows,
   isNumericValue,
   parseCsvText,
+  parseNumericValue,
   serializeDelimited,
 } from '../utils/csvParser';
 import { decodeBuffer } from '../utils/encoding';
@@ -79,8 +82,9 @@ export default function CsvViewer({
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [resizingCol, setResizingCol] = useState<number | null>(null);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const [bannerCollapsed, setBannerCollapsed] = useState(false);
 
-  // Excel workbook state
+  // Excel / ODS workbook state
   const [sheets, setSheets] = useState<XlsxSheetRaw[]>([]);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [xlsxLoading, setXlsxLoading] = useState(isXlsx);
@@ -101,8 +105,9 @@ export default function CsvViewer({
     setXlsxLoading(true);
     setXlsxError(null);
     setActiveSheetIdx(0);
+    setBannerCollapsed(false);
 
-    parseXlsxWorkbook(tab.buffer.slice(0))
+    parseXlsxWorkbook(tab.buffer)
       .then((loaded) => {
         if (cancelled) return;
         setSheets(loaded);
@@ -110,7 +115,7 @@ export default function CsvViewer({
       })
       .catch((err) => {
         if (cancelled) return;
-        setXlsxError(err instanceof Error ? err.message : 'Failed to parse Excel workbook');
+        setXlsxError(err instanceof Error ? err.message : 'Failed to parse spreadsheet');
         setXlsxLoading(false);
       });
 
@@ -127,23 +132,32 @@ export default function CsvViewer({
     setEditingCell(null);
     setSelectedRowIdx(null);
     setQuery('');
+    setBannerCollapsed(false);
   }, [tab.id]);
 
   const decoded = useMemo(() => {
-    if (isXlsx) return { text: '', encoding: 'XLSX' };
+    if (isXlsx) return { text: '', encoding: 'Spreadsheet' };
     return decodeBuffer(tab.buffer, tab.encoding);
   }, [isXlsx, tab.buffer, tab.encoding]);
 
+  const activeSheet = isXlsx ? sheets[activeSheetIdx] : undefined;
+
   const parsed = useMemo(() => {
     if (isXlsx) {
-      const sheet = sheets[activeSheetIdx];
-      if (!sheet) {
-        return buildTableFromRawRows([], hasHeader, ',', 'XLSX');
+      if (!activeSheet) {
+        return buildTableFromRawRows([], hasHeader, ',', 'Spreadsheet');
       }
-      return buildTableFromRawRows(sheet.rawRows, hasHeader, ',', sheet.name);
+      return buildTableFromRawRows(
+        activeSheet.rawRows,
+        hasHeader,
+        ',',
+        activeSheet.name,
+        [],
+        activeSheet.colWidths
+      );
     }
     return parseCsvText(decoded.text, hasHeader);
-  }, [isXlsx, sheets, activeSheetIdx, decoded.text, hasHeader]);
+  }, [isXlsx, activeSheet, decoded.text, hasHeader]);
 
   useEffect(() => {
     setColWidths(parsed.defaultWidths);
@@ -169,6 +183,22 @@ export default function CsvViewer({
       return parsed.rows[dataIdx]?.[colIdx] ?? '';
     },
     [edits, makeEditKey, parsed.rows]
+  );
+
+  const getCellHref = useCallback(
+    (dataIdx: number, colIdx: number, val: string): string | null => {
+      if (isXlsx && activeSheet?.hyperlinks) {
+        const rawRowIdx = hasHeader ? dataIdx + 1 : dataIdx;
+        const link = activeSheet.hyperlinks[`${rawRowIdx}:${colIdx}`];
+        if (link) return link;
+      }
+      const trimmed = val.trim();
+      if (/^https?:\/\/\S+$/i.test(trimmed)) {
+        return trimmed;
+      }
+      return null;
+    },
+    [isXlsx, activeSheet, hasHeader]
   );
 
   const commitEdit = useCallback(
@@ -250,10 +280,12 @@ export default function CsvViewer({
         if (!av) return 1;
         if (!bv) return -1;
 
-        if (isNumCol && isNumericValue(av) && isNumericValue(bv)) {
-          const an = Number(av.replace(/,/g, ''));
-          const bn = Number(bv.replace(/,/g, ''));
-          return (an - bn) * mult;
+        if (isNumCol) {
+          const an = parseNumericValue(av);
+          const bn = parseNumericValue(bv);
+          if (an !== null && bn !== null) {
+            return (an - bn) * mult;
+          }
         }
         return av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' }) * mult;
       });
@@ -275,7 +307,6 @@ export default function CsvViewer({
     rowVirtualizer.measure();
   }, [rowHeight, rowVirtualizer]);
 
-  // Close download popover on outside click or Escape
   useEffect(() => {
     if (!downloadOpen) return;
     const onPointer = (e: PointerEvent) => {
@@ -391,8 +422,7 @@ export default function CsvViewer({
       parsed.headers.map((_, c) => getCellValue(dataIdx, c))
     );
     const baseName = stripExtension(tab.name);
-    const sheetSuffix =
-      isXlsx && sheets[activeSheetIdx] ? `-${sheets[activeSheetIdx].name}` : '';
+    const sheetSuffix = activeSheet ? `-${activeSheet.name}` : '';
 
     if (format === 'json') {
       const objects = visibleRows.map((row) => {
@@ -491,7 +521,6 @@ export default function CsvViewer({
     rowVirtualizer.scrollToIndex(nextVis, { align: 'auto' });
   };
 
-  // Live column stats for selected or sorted column
   const activeStatCol =
     selectedCell?.colIdx ?? (sort.col >= 0 ? sort.col : parsed.headers.length > 0 ? 0 : -1);
 
@@ -507,26 +536,27 @@ export default function CsvViewer({
       let min = Infinity;
       let max = -Infinity;
       let numCount = 0;
+      let pctCount = 0;
       for (let i = 0; i < limit; i += 1) {
         const val = getCellValue(filteredAndSortedIndices[i], activeStatCol).trim();
         if (!val) continue;
         nonEmpty += 1;
-        if (isNumericValue(val)) {
-          const n = Number(val.replace(/,/g, ''));
-          if (Number.isFinite(n)) {
-            sum += n;
-            if (n < min) min = n;
-            if (n > max) max = n;
-            numCount += 1;
-          }
+        const n = parseNumericValue(val);
+        if (n !== null) {
+          if (val.endsWith('%')) pctCount += 1;
+          sum += n;
+          if (n < min) min = n;
+          if (n > max) max = n;
+          numCount += 1;
         }
       }
       if (numCount > 0) {
         const avg = sum / numCount;
+        const suffix = pctCount > numCount * 0.5 ? '%' : '';
         const fmtVal = (v: number) =>
-          Number.isInteger(v)
+          (Number.isInteger(v)
             ? formatNumber(v)
-            : v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+            : v.toLocaleString('en-US', { maximumFractionDigits: 2 })) + suffix;
         return {
           header,
           summary: `Sum ${fmtVal(sum)} · Avg ${fmtVal(avg)} · Min ${fmtVal(min)} · Max ${fmtVal(max)}`,
@@ -561,8 +591,13 @@ export default function CsvViewer({
     selectedCell !== null && selectedDataIdx !== undefined
       ? getCellValue(selectedDataIdx, selectedCell.colIdx)
       : '';
+  const selectedHref =
+    selectedCell !== null && selectedDataIdx !== undefined
+      ? getCellHref(selectedDataIdx, selectedCell.colIdx, selectedVal)
+      : null;
 
   const editCount = edits.size;
+  const banners = activeSheet?.banners ?? [];
 
   return (
     <div className="dv-csv-wrap">
@@ -570,7 +605,7 @@ export default function CsvViewer({
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 200 }}>
           {isXlsx && sheets.length > 1 && (
             sheets.length <= 4 ? (
-              <div className="dv-segmented" role="tablist" aria-label="Excel worksheets">
+              <div className="dv-segmented" role="tablist" aria-label="Worksheets">
                 {sheets.map((sheet, idx) => (
                   <button
                     key={`${sheet.name}-${idx}`}
@@ -578,7 +613,10 @@ export default function CsvViewer({
                     role="tab"
                     aria-selected={activeSheetIdx === idx}
                     className={`dv-segmented-btn ${activeSheetIdx === idx ? 'is-active' : ''}`}
-                    onClick={() => setActiveSheetIdx(idx)}
+                    onClick={() => {
+                      setActiveSheetIdx(idx);
+                      setBannerCollapsed(false);
+                    }}
                   >
                     <span>{sheet.name}</span>
                   </button>
@@ -589,7 +627,10 @@ export default function CsvViewer({
                 className="dv-select"
                 aria-label="Worksheet"
                 value={activeSheetIdx}
-                onChange={(e) => setActiveSheetIdx(Number(e.target.value))}
+                onChange={(e) => {
+                  setActiveSheetIdx(Number(e.target.value));
+                  setBannerCollapsed(false);
+                }}
               >
                 {sheets.map((sheet, idx) => (
                   <option key={`${sheet.name}-${idx}`} value={idx}>
@@ -739,10 +780,35 @@ export default function CsvViewer({
         </div>
       )}
 
+      {isXlsx && banners.length > 0 && !xlsxLoading && (
+        <div className="dv-sheet-banner">
+          <div className="dv-sheet-banner-lines">
+            <p className="dv-sheet-banner-title">{banners[0]}</p>
+            {!bannerCollapsed &&
+              banners.slice(1).map((line, i) => (
+                <p key={i} className="dv-sheet-banner-sub">
+                  {line}
+                </p>
+              ))}
+          </div>
+          {banners.length > 1 && (
+            <button
+              type="button"
+              className="dv-btn dv-btn--icon dv-btn--ghost"
+              onClick={() => setBannerCollapsed((v) => !v)}
+              aria-label={bannerCollapsed ? 'Expand sheet notes' : 'Collapse sheet notes'}
+              title={bannerCollapsed ? 'Expand notes' : 'Collapse notes'}
+            >
+              {bannerCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+            </button>
+          )}
+        </div>
+      )}
+
       {xlsxLoading ? (
         <div className="dv-state-box">
           <div className="dv-spinner" />
-          <span>Parsing workbook…</span>
+          <span>Parsing spreadsheet…</span>
         </div>
       ) : parsed.headers.length === 0 ? (
         <div className="dv-state-box">
@@ -808,10 +874,7 @@ export default function CsvViewer({
                 </button>
               </div>
             ) : (
-              <div
-                className="dv-csv-body"
-                style={{ height: rowVirtualizer.getTotalSize() }}
-              >
+              <div className="dv-csv-body" style={{ height: rowVirtualizer.getTotalSize() }}>
                 {rowVirtualizer.getVirtualItems().map((vRow) => {
                   const dataIdx = filteredAndSortedIndices[vRow.index];
                   const isSelected = selectedRowIdx === dataIdx;
@@ -839,6 +902,7 @@ export default function CsvViewer({
 
                       {parsed.headers.map((_, colIdx) => {
                         const cellVal = getCellValue(dataIdx, colIdx);
+                        const cellHref = getCellHref(dataIdx, colIdx, cellVal);
                         const isNum = parsed.numericCols[colIdx] && isNumericValue(cellVal);
                         const isCellSel =
                           selectedCell?.visIdx === vRow.index && selectedCell.colIdx === colIdx;
@@ -863,7 +927,7 @@ export default function CsvViewer({
                             onDoubleClick={() => startEditingAt(vRow.index, colIdx)}
                             title={
                               cellVal
-                                ? `${cellVal}\n(Click to select · Double-click to edit)`
+                                ? `${cellVal}${cellHref && cellHref !== cellVal ? `\n${cellHref}` : ''}\n(Click to select · Double-click to edit)`
                                 : 'Empty (double-click to edit)'
                             }
                           >
@@ -911,17 +975,33 @@ export default function CsvViewer({
                                 }}
                               />
                             ) : (
-                              <span className="dv-csv-cell-text">
-                                {cellVal ? (
-                                  query ? (
-                                    highlightMatches(cellVal, query.trim())
+                              <>
+                                <span className="dv-csv-cell-text">
+                                  {cellVal ? (
+                                    query ? (
+                                      highlightMatches(cellVal, query.trim())
+                                    ) : (
+                                      cellVal
+                                    )
                                   ) : (
-                                    cellVal
-                                  )
-                                ) : (
-                                  <span className="dv-csv-empty-cell">—</span>
+                                    <span className="dv-csv-empty-cell">—</span>
+                                  )}
+                                </span>
+                                {cellHref && (
+                                  <a
+                                    className="dv-csv-link-btn"
+                                    href={cellHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    onDoubleClick={(e) => e.stopPropagation()}
+                                    title={`Open ${cellHref}`}
+                                    aria-label={`Open link ${cellHref}`}
+                                  >
+                                    <ExternalLink size={11} />
+                                  </a>
                                 )}
-                              </span>
+                              </>
                             )}
                           </div>
                         );
@@ -954,6 +1034,18 @@ export default function CsvViewer({
                   >
                     <Copy size={10} /> Copy
                   </button>
+                )}
+                {selectedHref && (
+                  <a
+                    href={selectedHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="dv-json-mini-btn"
+                    style={{ textDecoration: 'none' }}
+                    title={`Open ${selectedHref}`}
+                  >
+                    <ExternalLink size={10} /> Open
+                  </a>
                 )}
               </>
             ) : (
@@ -1014,19 +1106,34 @@ export default function CsvViewer({
             <div className="dv-drawer-body">
               {parsed.headers.map((header, idx) => {
                 const val = getCellValue(selectedRowIdx, idx);
+                const href = getCellHref(selectedRowIdx, idx, val);
                 return (
                   <div key={idx} className="dv-drawer-field">
                     <div className="dv-drawer-key">
                       <span>{header}</span>
-                      {val && (
-                        <button
-                          type="button"
-                          className="dv-json-mini-btn"
-                          onClick={() => copyText(val, `Copied "${header}"`)}
-                        >
-                          <Copy size={10} /> Copy
-                        </button>
-                      )}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        {href && (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="dv-json-mini-btn"
+                            style={{ textDecoration: 'none' }}
+                            title={`Open ${href}`}
+                          >
+                            <ExternalLink size={10} /> Open
+                          </a>
+                        )}
+                        {val && (
+                          <button
+                            type="button"
+                            className="dv-json-mini-btn"
+                            onClick={() => copyText(val, `Copied "${header}"`)}
+                          >
+                            <Copy size={10} /> Copy
+                          </button>
+                        )}
+                      </span>
                     </div>
                     <div className="dv-drawer-val">
                       {val || <span className="dv-csv-empty-cell">(empty)</span>}

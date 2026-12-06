@@ -14,8 +14,22 @@ import { LandingView } from './components/LandingView';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
-import type { EncodingChoice, FileKind, OpenFileTab, ThemeMode, ViewerProps } from './types';
+import type {
+  EncodingChoice,
+  FileKind,
+  OpenFileTab,
+  ThemeMode,
+  ToastTone,
+  ViewerProps,
+} from './types';
 import { detectFileKind, sniffTextKind } from './utils/fileDetect';
+import {
+  MAX_BATCH_FILES,
+  validateFileBuffer,
+  validateFileHeader,
+  validateFilePreRead,
+} from './utils/fileGuard';
+import { formatBytes } from './utils/formatBytes';
 import { buildSampleFile } from './utils/samples';
 import {
   clearPersistedSession,
@@ -30,8 +44,14 @@ const DocViewer = lazy(() => import('./viewers/DocViewer'));
 const MarkdownViewer = lazy(() => import('./viewers/MarkdownViewer'));
 const CodeViewer = lazy(() => import('./viewers/CodeViewer'));
 const ZipViewer = lazy(() => import('./viewers/ZipViewer'));
+const PdfViewer = lazy(() => import('./viewers/PdfViewer'));
+const ImageViewer = lazy(() => import('./viewers/ImageViewer'));
+const MediaViewer = lazy(() => import('./viewers/MediaViewer'));
+const PptxViewer = lazy(() => import('./viewers/PptxViewer'));
+const RecordViewer = lazy(() => import('./viewers/RecordViewer'));
 
 const THEME_STORAGE_KEY = 'fvo-theme';
+const HEADER_SNIFF_BYTES = 65536;
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -83,6 +103,14 @@ function extForKind(kind: FileKind): string {
       return 'docx';
     case 'doc':
       return 'doc';
+    case 'pptx':
+      return 'pptx';
+    case 'pdf':
+      return 'pdf';
+    case 'image':
+      return 'svg';
+    case 'record':
+      return 'eml';
     case 'zip':
       return 'zip';
     case 'code':
@@ -92,13 +120,18 @@ function extForKind(kind: FileKind): string {
   }
 }
 
+interface ToastState {
+  message: string;
+  tone: ToastTone;
+}
+
 export default function App() {
   const [tabs, setTabs] = useState<OpenFileTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [isDragging, setIsDragging] = useState(false);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'commands' | 'url'>('commands');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -109,15 +142,18 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const hydratedRef = useRef(false);
 
-  const notify = useCallback((message: string) => {
-    setToast(message);
+  const notify = useCallback((message: string, tone: ToastTone = 'info') => {
+    setToast({ message, tone });
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 2400);
+    toastTimerRef.current = window.setTimeout(
+      () => {
+        setToast(null);
+        toastTimerRef.current = null;
+      },
+      tone === 'warn' ? 4200 : 2400
+    );
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -154,18 +190,82 @@ export default function App() {
     []
   );
 
-  const openFiles = useCallback(
-    async (fileList: FileList | File[]) => {
-      const files = Array.from(fileList);
-      if (files.length === 0) return;
+  const openValidatedBuffer = useCallback(
+    (name: string, buffer: ArrayBuffer) => {
+      const check = validateFileBuffer(name, buffer);
+      if (!check.ok) {
+        notify(`Skipped ${name}: ${check.reason}`, 'warn');
+        return;
+      }
+      openBufferAsTab(name, buffer, buffer.byteLength);
+    },
+    [openBufferAsTab, notify]
+  );
 
-      for (const file of files) {
+  const openFiles = useCallback(
+    async (fileList: FileList | File[], skippedDirs = 0) => {
+      const allFiles = Array.from(fileList);
+      if (allFiles.length === 0) {
+        if (skippedDirs > 0) {
+          notify('Folders cannot be dropped directly — select files inside instead.', 'warn');
+        }
+        return;
+      }
+
+      const capped = allFiles.slice(0, MAX_BATCH_FILES);
+      const truncatedCount = Math.max(0, allFiles.length - capped.length);
+      const skipped: Array<{ name: string; reason: string }> = [];
+
+      for (let i = 0; i < capped.length; i += 1) {
+        const file = capped[i];
+        const preCheck = validateFilePreRead(file.name, file.size);
+        if (!preCheck.ok) {
+          skipped.push({ name: file.name, reason: preCheck.reason });
+          continue;
+        }
+
         try {
+          const headBuf = await file.slice(0, HEADER_SNIFF_BYTES).arrayBuffer();
+          const headCheck = validateFileHeader(file.name, new Uint8Array(headBuf));
+          if (!headCheck.ok) {
+            skipped.push({ name: file.name, reason: headCheck.reason });
+            continue;
+          }
+
           const buffer = await file.arrayBuffer();
           openBufferAsTab(file.name, buffer, file.size);
         } catch {
-          notify(`Unable to read file: ${file.name}`);
+          skipped.push({
+            name: file.name,
+            reason: 'Unable to read item (it may be a folder or inaccessible file).',
+          });
         }
+
+        if (capped.length > 1 && i + 1 < capped.length) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+      }
+
+      if (skipped.length === 1 && skippedDirs === 0 && truncatedCount === 0) {
+        notify(`Skipped ${skipped[0].name}: ${skipped[0].reason}`, 'warn');
+      } else if (skipped.length > 0 || skippedDirs > 0 || truncatedCount > 0) {
+        const parts: string[] = [];
+        if (skipped.length > 0) {
+          const previewNames = skipped
+            .slice(0, 2)
+            .map((s) => s.name)
+            .join(', ');
+          const extra = skipped.length > 2 ? ` +${skipped.length - 2} more` : '';
+          parts.push(`skipped ${skipped.length} unsupported/oversized file(s) (${previewNames}${extra})`);
+        }
+        if (skippedDirs > 0) {
+          parts.push(`ignored ${skippedDirs} folder(s)`);
+        }
+        if (truncatedCount > 0) {
+          parts.push(`limited batch to ${MAX_BATCH_FILES} files`);
+        }
+        const msg = parts.join('; ');
+        notify(msg.charAt(0).toUpperCase() + msg.slice(1) + '.', 'warn');
       }
     },
     [openBufferAsTab, notify]
@@ -178,7 +278,7 @@ export default function App() {
         const sample = await buildSampleFile(sampleId);
         openBufferAsTab(sample.name, sample.buffer);
       } catch {
-        notify('Failed to load sample');
+        notify('Failed to load sample', 'warn');
       } finally {
         setLoadingSampleId(null);
       }
@@ -195,9 +295,13 @@ export default function App() {
           throw new Error('Only HTTP/HTTPS URLs are supported');
         }
       } catch {
-        notify('Please enter a valid HTTP or HTTPS URL');
+        notify('Please enter a valid HTTP or HTTPS URL', 'warn');
         return;
       }
+
+      const pathName = decodeURIComponent(
+        parsedUrl.pathname.split('/').filter(Boolean).pop() || 'remote-file.txt'
+      );
 
       notify('Fetching remote file…');
       try {
@@ -205,14 +309,24 @@ export default function App() {
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
+        const lenHeader = Number(res.headers.get('content-length') ?? '0');
+        if (Number.isFinite(lenHeader) && lenHeader > 0) {
+          const pre = validateFilePreRead(pathName, lenHeader);
+          if (!pre.ok) {
+            notify(`Blocked ${pathName} (${formatBytes(lenHeader)}): ${pre.reason}`, 'warn');
+            return;
+          }
+        }
         const buffer = await res.arrayBuffer();
-        const pathName = decodeURIComponent(
-          parsedUrl.pathname.split('/').filter(Boolean).pop() || 'remote-file.txt'
-        );
+        const check = validateFileBuffer(pathName, buffer);
+        if (!check.ok) {
+          notify(`Skipped ${pathName}: ${check.reason}`, 'warn');
+          return;
+        }
         openBufferAsTab(pathName, buffer, buffer.byteLength);
         notify(`Opened ${pathName}`);
       } catch {
-        notify('Could not fetch URL (network error or CORS blocked)');
+        notify('Could not fetch URL (network error or CORS blocked)', 'warn');
       }
     },
     [openBufferAsTab, notify]
@@ -265,7 +379,7 @@ export default function App() {
         try {
           loaded.push(await handle.getFile());
         } catch {
-          notify('Could not open launched file');
+          notify('Could not open launched file', 'warn');
         }
       }
       if (loaded.length > 0) {
@@ -307,7 +421,7 @@ export default function App() {
     fileInputRef.current?.click();
   }, []);
 
-  // Global drag-and-drop
+  // Global drag-and-drop (filtering folders and validating before reading)
   useEffect(() => {
     const hasFiles = (e: DragEvent) =>
       Array.from(e.dataTransfer?.types ?? []).includes('Files');
@@ -341,6 +455,31 @@ export default function App() {
       e.preventDefault();
       dragDepthRef.current = 0;
       setIsDragging(false);
+
+      const items = e.dataTransfer?.items;
+      if (items && items.length > 0) {
+        const filesToOpen: File[] = [];
+        let dirCount = 0;
+
+        for (const item of Array.from(items)) {
+          if (item.kind !== 'file') continue;
+          const entry = (
+            item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }
+          ).webkitGetAsEntry?.();
+          if (entry?.isDirectory) {
+            dirCount += 1;
+            continue;
+          }
+          const f = item.getAsFile();
+          if (f) filesToOpen.push(f);
+        }
+
+        if (filesToOpen.length > 0 || dirCount > 0) {
+          void openFiles(filesToOpen, dirCount);
+          return;
+        }
+      }
+
       if (e.dataTransfer?.files?.length) {
         void openFiles(e.dataTransfer.files);
       }
@@ -455,7 +594,7 @@ export default function App() {
       onChangeEncoding: handleChangeEncoding,
       onNotify: notify,
       searchInputRef,
-      onOpenGeneratedFile: openBufferAsTab,
+      onOpenGeneratedFile: openValidatedBuffer,
     };
 
     switch (tab.kind) {
@@ -469,8 +608,19 @@ export default function App() {
       case 'docx':
       case 'doc':
         return <DocViewer key={tab.id} {...props} />;
+      case 'pptx':
+        return <PptxViewer key={tab.id} {...props} />;
+      case 'pdf':
+        return <PdfViewer key={tab.id} {...props} />;
       case 'markdown':
         return <MarkdownViewer key={tab.id} {...props} />;
+      case 'image':
+        return <ImageViewer key={tab.id} {...props} />;
+      case 'audio':
+      case 'video':
+        return <MediaViewer key={tab.id} {...props} />;
+      case 'record':
+        return <RecordViewer key={tab.id} {...props} />;
       case 'code':
         return <CodeViewer key={tab.id} {...props} />;
       case 'zip':
@@ -535,7 +685,7 @@ export default function App() {
       </div>
 
       {isDragging && <DropOverlay />}
-      <Toast message={toast} />
+      <Toast message={toast?.message ?? null} tone={toast?.tone} />
 
       <CommandPalette
         open={paletteOpen}

@@ -39,6 +39,14 @@
   --fmt-doc-fg: #126bcf;
   --fmt-md-bg: #f3f4f6;
   --fmt-md-fg: #374151;
+  --fmt-pdf-bg: #fee2e2;
+  --fmt-pdf-fg: #b91c1c;
+  --fmt-ppt-bg: #ffedd5;
+  --fmt-ppt-fg: #c2410c;
+  --fmt-media-bg: #ccfbf1;
+  --fmt-media-fg: #0f766e;
+  --fmt-av-bg: #e0f2fe;
+  --fmt-av-fg: #0369a1;
 
   /* Log semantic levels */
   --sem-fatal-fg: #991b1b;
@@ -116,6 +124,14 @@
   --fmt-doc-fg: #7cb8ff;
   --fmt-md-bg: rgba(203, 213, 225, 0.12);
   --fmt-md-fg: #cbd5e1;
+  --fmt-pdf-bg: rgba(248, 113, 113, 0.16);
+  --fmt-pdf-fg: #fca5a5;
+  --fmt-ppt-bg: rgba(251, 146, 60, 0.16);
+  --fmt-ppt-fg: #fdba74;
+  --fmt-media-bg: rgba(45, 212, 191, 0.15);
+  --fmt-media-fg: #5eead4;
+  --fmt-av-bg: rgba(56, 189, 248, 0.15);
+  --fmt-av-fg: #7dd3fc;
 
   --sem-fatal-fg: #fca5a5;
   --sem-fatal-bg: rgba(239, 68, 68, 0.2);

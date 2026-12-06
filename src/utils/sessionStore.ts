@@ -1,4 +1,5 @@
 import type { OpenFileTab } from '../types';
+import { VALID_FILE_KINDS } from './fileDetect';
 
 const DB_NAME = 'fvo-db';
 const STORE_NAME = 'session';
@@ -45,7 +46,12 @@ export async function loadPersistedSession(): Promise<PersistedSession | null> {
           return;
         }
         const validTabs = val.tabs.filter(
-          (t) => t && typeof t.id === 'string' && t.buffer instanceof ArrayBuffer
+          (t) =>
+            t &&
+            typeof t.id === 'string' &&
+            typeof t.kind === 'string' &&
+            VALID_FILE_KINDS.has(t.kind) &&
+            t.buffer instanceof ArrayBuffer
         );
         resolve({
           tabs: validTabs,

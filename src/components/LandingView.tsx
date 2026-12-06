@@ -21,7 +21,7 @@ export function LandingView({
         <div className="dv-intro">
           <h1 className="dv-hero-title">File Viewer Online</h1>
           <p className="dv-hero-tagline">
-            View CSV, Excel, JSON, LOG, Word, Markdown, Code &amp; ZIP in your browser. Nothing is uploaded.
+            View spreadsheets, PDFs, Office docs, images, media, code &amp; ZIP files in your browser. Nothing is uploaded.
           </p>
         </div>
 
@@ -43,9 +43,9 @@ export function LandingView({
           </div>
           <p className="dv-dropzone-heading">Drop your file here</p>
           <p className="dv-dropzone-sub">
-            CSV, XLSX, JSON, LOG, DOCX, MD, Code &amp; ZIP
+            CSV, XLSX, ODS, PDF, DOCX, PPTX, Images, Audio, Video, JSON, MD, Code &amp; ZIP
             <br />
-            Parsed locally — never leaves your device.
+            Parsed locally — executables and unsupported binaries are safely filtered out.
           </p>
           <span className="dv-btn dv-btn--primary dv-browse-btn">Browse files</span>
         </div>
@@ -87,42 +87,43 @@ export function LandingView({
             and remote URLs.
           </li>
           <li>
-            <strong>Parsed locally in memory.</strong> Your browser reads and formats every byte on
-            your device with automatic encoding and format detection. Open tabs restore instantly
-            across refreshes via local IndexedDB.
+            <strong>Safe &amp; local in memory.</strong> Files are validated by header before reading
+            to block executables (<code>.exe</code>, <code>.dmg</code>, raw binaries) and enforce
+            safe size limits, then decoded locally on your device.
           </li>
           <li>
-            <strong>Inspect, search, and export.</strong> Virtualized tables, logs, and trees stay
-            fast on large files, with inline cell editing, column statistics, and clean exports.
+            <strong>Inspect, search, and export.</strong> Virtualized tables, logs, PDFs, slides,
+            and trees stay fast on large files, with inline cell editing, column statistics, and
+            clean exports.
           </li>
         </ol>
 
         <h2>Supported formats</h2>
         <ul>
           <li>
-            <strong>CSV, TSV &amp; Excel (.xlsx).</strong> Multi-sheet workbooks, auto-detected
-            delimiters &amp; encodings, sorting, double-click auto-fit columns, inline cell editing
-            with undo, live column stats, and filtered CSV/TSV/JSON export.
+            <strong>Spreadsheets (CSV, TSV, XLSX, XLSM, ODS).</strong> Multi-sheet workbooks,
+            sheet banner summaries, evaluated formulas, percentage/date/currency formatting,
+            clickable hyperlinks, inline cell editing with undo, and CSV/TSV/JSON export.
           </li>
           <li>
-            <strong>JSON &amp; JSONL.</strong> Virtualized collapsible tree, instant{' '}
-            <strong>Table</strong> mode for object arrays, search match jumping, JSONPath footer,
-            and CSV/JSON export.
+            <strong>PDF, Word &amp; Slides (.pdf, .docx, .odt, .rtf, .doc, .pptx).</strong>{' '}
+            Native inline PDF viewing and printing, Reader &amp; Original Word layouts, and a
+            slide-by-slide PowerPoint deck reader with tables, embedded images, and speaker notes.
           </li>
           <li>
-            <strong>LOG &amp; TXT.</strong> Level filtering (double-click to solo), grouped stack
-            traces, Filter or Find-in-context search with regex, jump to <code>ERROR</code>, and
-            inline JSON drawers.
+            <strong>Images, Audio &amp; Video.</strong> PNG, JPG, WebP, GIF, BMP, ICO, AVIF, and
+            SVG with zoom, pan, rotate, checkerboard grid toggle, and HTML preview — plus MP3, WAV,
+            OGG, M4A, FLAC, MP4, WebM, and MOV playback with speed controls.
           </li>
           <li>
-            <strong>Word (.docx / .doc) &amp; Markdown (.md).</strong> Reader &amp; Original page
-            modes, sticky outline, KaTeX math, live in-document <kbd>/</kbd> search, HTML export,
-            and print/PDF layout.
+            <strong>JSON, LOG, Markdown &amp; Records (.eml, .ics, .vcf).</strong> Virtualized JSON
+            tree and table view, grouped log stack traces, GFM + KaTeX Markdown, and formatted
+            cards for emails, calendar invites, and contacts.
           </li>
           <li>
-            <strong>Code, Config &amp; ZIP.</strong> Syntax-highlighted YAML, TOML, SQL, Python,
-            TypeScript, XML, and plain text, plus an interactive ZIP explorer to inspect or open
-            archived files directly in tabs.
+            <strong>Code, Config &amp; ZIP Archives.</strong> Syntax highlighting for 40+
+            languages, live sandboxed HTML preview, and a virtualized ZIP browser (up to 50 MB)
+            that guards against opening executable entries.
           </li>
         </ul>
 
@@ -130,8 +131,17 @@ export function LandingView({
 
         <h3>Is my file uploaded anywhere?</h3>
         <p>
-          No. Every parser runs in your browser tab. Closing your tabs clears the local session
-          cache.
+          No. Every parser runs locally in your browser tab. Closing your tabs clears the local
+          IndexedDB workspace cache.
+        </p>
+
+        <h3>Which files are filtered out?</h3>
+        <p>
+          Executables and installers (such as <code>.exe</code>, <code>.msi</code>,{' '}
+          <code>.dmg</code>, <code>.dll</code>, <code>.apk</code>), legacy binary containers,
+          non-ZIP compressed archives, folders, and oversized payloads (over 50 MB for{' '}
+          <code>.zip</code>, 40 MB for text/docs, 80 MB for PDF/images, or 150 MB for audio/video)
+          are skipped automatically before reading into memory.
         </p>
 
         <h3>Does it work offline?</h3>

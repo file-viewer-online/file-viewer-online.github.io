@@ -7,6 +7,7 @@ import './styles/csv.css';
 import './styles/json.css';
 import './styles/log.css';
 import './styles/document.css';
+import './styles/media.css';
 import App from './App.tsx';
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

@@ -33,13 +33,43 @@ function visualWidth(str: string): number {
   return w;
 }
 
-export function isNumericValue(raw: string): boolean {
-  const s = raw.trim();
-  if (!s) return false;
+export function parseNumericValue(raw: string): number | null {
+  let s = raw.trim();
+  if (!s) return null;
+
   // Exclude leading-zero IDs like "00123" unless decimal "0.123"
-  if (/^0\d+$/.test(s)) return false;
+  if (/^0\d+$/.test(s)) return null;
+
+  let isNegative = false;
+  if (s.startsWith('-')) {
+    isNegative = true;
+    s = s.slice(1).trim();
+  } else if (s.startsWith('+')) {
+    s = s.slice(1).trim();
+  }
+
+  // Strip optional leading currency symbol
+  if (/^[$€£¥]/.test(s)) {
+    s = s.slice(1).trim();
+  }
+  if (s.startsWith('-')) {
+    isNegative = !isNegative;
+    s = s.slice(1).trim();
+  }
+
+  if (s.endsWith('%')) {
+    s = s.slice(0, -1).trim();
+  }
+
   const cleaned = s.replace(/,/g, '');
-  return /^[+-]?(\d+(\.\d+)?|\.\d+)$/.test(cleaned);
+  if (!/^(\d+(\.\d+)?|\.\d+)$/.test(cleaned)) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return null;
+  return isNegative ? -num : num;
+}
+
+export function isNumericValue(raw: string): boolean {
+  return parseNumericValue(raw) !== null;
 }
 
 export function buildTableFromRawRows(
@@ -47,9 +77,9 @@ export function buildTableFromRawRows(
   hasHeaderRow: boolean,
   delimiter = ',',
   delimiterLabel = getDelimiterLabel(delimiter),
-  warnings: string[] = []
+  warnings: string[] = [],
+  colWidthHints?: number[]
 ): ParsedCsv {
-  // Strip leading empty rows if any while keeping structure clean
   const rawRows = rawRowsInput;
 
   if (rawRows.length === 0) {
@@ -95,6 +125,10 @@ export function buildTableFromRawRows(
   });
 
   const defaultWidths = Array.from({ length: maxCols }, (_, colIdx) => {
+    const hint = colWidthHints?.[colIdx];
+    if (hint && Number.isFinite(hint) && hint > 0) {
+      return Math.min(420, Math.max(72, hint));
+    }
     let maxVisual = visualWidth(headers[colIdx]);
     const checkRows = Math.min(dataRows.length, 40);
     for (let r = 0; r < checkRows; r += 1) {

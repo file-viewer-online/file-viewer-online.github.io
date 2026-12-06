@@ -5,7 +5,13 @@ export type FileKind =
   | 'log'
   | 'docx'
   | 'doc'
+  | 'pptx'
+  | 'pdf'
   | 'markdown'
+  | 'image'
+  | 'audio'
+  | 'video'
+  | 'record'
   | 'code'
   | 'zip';
 
@@ -18,6 +24,8 @@ export type EncodingChoice =
   | 'windows-1252';
 
 export type ThemeMode = 'light' | 'dark';
+
+export type ToastTone = 'info' | 'warn';
 
 export interface OpenFileTab {
   id: string;
@@ -41,7 +49,7 @@ export interface ViewerProps {
   tab: OpenFileTab;
   onChangeKind: (id: string, kind: FileKind) => void;
   onChangeEncoding: (id: string, encoding: EncodingChoice) => void;
-  onNotify: (message: string) => void;
+  onNotify: (message: string, tone?: ToastTone) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onOpenGeneratedFile?: (name: string, buffer: ArrayBuffer) => void;
 }

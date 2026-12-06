@@ -10,10 +10,12 @@ export interface SampleSpec {
 export const SAMPLE_SPECS: SampleSpec[] = [
   { id: 'csv', name: 'sales.csv', kind: 'csv', subtitle: '120 rows' },
   { id: 'xlsx', name: 'budget.xlsx', kind: 'xlsx', subtitle: '2 sheets' },
-  { id: 'json', name: 'config.json', kind: 'json', subtitle: 'Nested config' },
-  { id: 'log', name: 'gateway.log', kind: 'log', subtitle: 'Levels & traces' },
-  { id: 'md', name: 'guide.md', kind: 'markdown', subtitle: 'GFM & math' },
+  { id: 'pdf', name: 'sample.pdf', kind: 'pdf', subtitle: '1-page PDF' },
   { id: 'docx', name: 'report.docx', kind: 'docx', subtitle: 'Word layout' },
+  { id: 'pptx', name: 'slides.pptx', kind: 'pptx', subtitle: '3 slides' },
+  { id: 'json', name: 'config.json', kind: 'json', subtitle: 'Nested config' },
+  { id: 'md', name: 'guide.md', kind: 'markdown', subtitle: 'GFM & math' },
+  { id: 'log', name: 'gateway.log', kind: 'log', subtitle: 'Levels & traces' },
 ];
 
 function buildCsvSample(): string {
@@ -57,7 +59,7 @@ function buildJsonSample(): string {
   return JSON.stringify(
     {
       service: 'file-viewer-online',
-      version: '2.4.1',
+      version: '3.0.0',
       environment: 'production',
       zeroUploadPolicy: true,
       maintainer: {
@@ -67,21 +69,19 @@ function buildJsonSample(): string {
       },
       formats: [
         { kind: 'csv', maxPreviewRows: 500000, autoDetectDelimiter: true, virtualized: true },
+        { kind: 'xlsx', sheets: true, formulas: true, hyperlinks: true, supportOds: true },
+        { kind: 'pdf', nativeEmbed: true, printSupport: true },
+        { kind: 'pptx', slides: true, notes: true, tables: true },
+        { kind: 'image', formats: ['png', 'jpg', 'webp', 'gif', 'svg', 'avif'], zoomPan: true },
         { kind: 'json', supportJsonl: true, expandDepth: 2, highlightSyntax: true },
         { kind: 'log', levels: ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG'], stackGrouping: true },
-        { kind: 'docx', modes: ['reader', 'original'], sanitizeHtml: true },
+        { kind: 'docx', modes: ['reader', 'original'], supportOdtRtf: true },
         { kind: 'markdown', gfm: true, math: 'katex', tocSticky: true },
       ],
-      cachePolicy: {
-        offlinePwa: true,
-        strategy: 'cache-first-assets',
-        ttlSeconds: 86400,
-        fallbackHtml: './index.html',
-      },
-      featureFlags: {
-        clipboardPasteOpen: true,
-        encodingAutoDetection: true,
-        deprecatedLegacyXml: null,
+      safetyGuard: {
+        blockExecutables: true,
+        blockBinaries: true,
+        zipMaxMegabytes: 50,
       },
     },
     null,
@@ -91,9 +91,9 @@ function buildJsonSample(): string {
 
 function buildLogSample(): string {
   return [
-    '2026-12-06T07:10:02.114Z [INFO] gateway.bootstrap - Starting File Viewer Online static edge router v2.4.1',
-    '2026-12-06T07:10:02.289Z [DEBUG] config.loader - Loaded 5 format parsers (lazy chunks enabled)',
-    '2026-12-06T07:10:03.004Z [INFO] pwa.cache - ServiceWorker activated {"cache":"fvo-v2","precacheCount":4,"offlineReady":true}',
+    '2026-12-06T07:10:02.114Z [INFO] gateway.bootstrap - Starting File Viewer Online static edge router v3.0.0',
+    '2026-12-06T07:10:02.289Z [DEBUG] config.loader - Loaded 15 format viewers (lazy chunks enabled)',
+    '2026-12-06T07:10:03.004Z [INFO] pwa.cache - ServiceWorker activated {"cache":"fvo-v5","offlineReady":true}',
     '2026-12-06T07:11:15.420Z [WARN] encoding.detector - Non-UTF8 byte sequence detected in local stream; switching decoder to GB18030',
     '2026-12-06T07:11:18.902Z [INFO] csv.parser - Parsed 120 rows in 4.2ms {"delimiter":",","columns":10,"encoding":"GB18030"}',
     '2026-12-06T07:12:41.557Z [ERROR] docx.preview - Failed to resolve embedded font "CustomSerif-Regular"; falling back to system serif',
@@ -101,7 +101,7 @@ function buildLogSample(): string {
     '  at async renderOriginalLayout (src/viewers/DocViewer.tsx:92:9)',
     '  at async handleTabOpen (src/App.tsx:164:5)',
     '2026-12-06T07:13:02.011Z [INFO] markdown.render - Rendered document with 6 headings and 2 math blocks',
-    '2026-12-06T07:13:45.678Z [WARN] json.viewer - Large payload detected (4.8 MB); tree auto-collapsed beyond depth 2',
+    '2026-12-06T07:13:45.678Z [WARN] file.guard - Skipped installer.exe before reading bytes (executable blocked)',
     '2026-12-06T07:14:10.319Z [ERROR] worker.pool - Parse timeout while scanning malformed CSV quote at line 8421',
     '  Caused by: UnterminatedQuotedFieldError: Expected closing quote before EOF',
     '    at PapaScanner.nextToken (vendor/papaparse.js:1120:23)',
@@ -121,34 +121,33 @@ status: Production Ready
 
 # File Viewer Online — Architecture Overview
 
-**File Viewer Online** is a read-only multi-format file inspector that runs entirely in your browser. Files never leave your device, making it ideal for quick checks of exports, configs, logs, and technical docs.
+**File Viewer Online** is a client-side multi-format file inspector that runs entirely in your browser tab. Files never leave your device, while executables and unsupported binary payloads are automatically filtered before full memory reads.
 
-> Why: Opening wide CSV exports, math-heavy Markdown, or Word docs inside an IDE or uploading them to random web tools adds friction. Drop a file in the tab and start reading immediately.
+> Why: Opening spreadsheets, PDFs, Office decks, logs, or configs shouldn't require uploading private data to third-party servers. Drop a file in the tab and inspect it immediately.
 
 ## 1. Supported Formats & Engines
 
-| Format | Core Engine | Key Optimizations | Privacy |
+| Format | Core Engine | Key Features | Privacy |
 | :--- | :--- | :--- | :--- |
-| **CSV / TSV** | PapaParse + Virtualizer | Auto-detects UTF-8 / UTF-16 / GB18030, smooth scrolling | 100% Local |
-| **JSON / JSONL** | Native JSON + Tree View | Collapsible nodes, search auto-expand, JSONPath copy | 100% Local |
-| **LOG** | Line Parser + Virtual List | Level filters, grouped stack traces, inline JSON viewer | 100% Local |
-| **Word (.docx)** | Mammoth + docx-preview | Switchable **Reader** flow and **Original** page layout | 100% Local |
-| **Markdown** | Marked + highlight.js + KaTeX | Code copy, sticky outline, GFM tables, math formulas | 100% Local |
+| **CSV / Excel / ODS** | PapaParse + Custom OOXML | Multi-sheet, formulas, hyperlinks, sorting, cell edits | 100% Local |
+| **PDF** | Native Browser PDF | Page count, zoom, text selection, search & print | 100% Local |
+| **Word / ODT / RTF** | Mammoth + docx-preview | Switchable **Reader** outline and **Original** pages | 100% Local |
+| **PowerPoint (.pptx)** | Custom OOXML Parser | Slide outline, tables, embedded images & speaker notes | 100% Local |
+| **Images / Audio / Video** | Native Canvas & Media | Zoom/pan/rotate, playback speed, loop & metadata | 100% Local |
+| **JSON / LOG / Code / ZIP** | Virtualized Tree & Highlight | 40+ languages, HTML sandbox preview, safe ZIP (≤50 MB) | 100% Local |
 
-## 2. Design Principles
+## 2. Safety & Performance Guarantees
 
-- [x] **Zero-backend static hosting**: Deploys cleanly as static assets on GitHub Pages
-- [x] **Lazy-loaded viewers**: Heavy parsers load on demand so first paint stays instant
-- [x] **Light and dark themes**: Crisp neutral surfaces with readable contrast in both modes
-- [ ] **More formats**: Extend on demand for YAML, Parquet, or PDF previews
+- [x] **Pre-read guard**: Executables (\`.exe\`, \`.dmg\`, \`.dll\`) and oversized files are rejected before reading into RAM
+- [x] **Magic-byte sniffing**: Renamed binaries are caught in a 64 KB header sample check
+- [x] **Light and dark themes**: Crisp neutral surfaces with accessible contrast in both modes
 
 ## 3. Syntax Highlighting Example
 
 \`\`\`typescript
-export async function openLocalFile(file: File): Promise<void> {
-  const buffer = await file.arrayBuffer();
-  const { kind, detectedEncoding } = detectFileKind(file.name, buffer);
-  console.info(\`Opened \${file.name} as \${kind} (\${detectedEncoding})\`);
+export async function validateAndOpen(file: File): Promise<void> {
+  const head = new Uint8Array(await file.slice(0, 65536).arrayBuffer());
+  console.info(\`Validated header (\${head.byteLength} B) for \${file.name}\`);
 }
 \`\`\`
 
@@ -162,6 +161,217 @@ $$
 H(X) = -\\sum_{i=1}^{n} p(x_i) \\log_2 p(x_i)
 $$
 `;
+}
+
+function buildPdfSampleBuffer(): ArrayBuffer {
+  const streamLines = [
+    'BT',
+    '/F1 20 Tf',
+    '64 712 Td',
+    '(File Viewer Online - Sample PDF) Tj',
+    '/F1 11 Tf',
+    '0 -28 Td',
+    '(100% client-side, zero-upload PDF inspection directly in your browser.) Tj',
+    '0 -32 Td',
+    '/F1 13 Tf',
+    '(Key Highlights) Tj',
+    '/F1 11 Tf',
+    '0 -22 Td',
+    '(- Supports CSV, XLSX/ODS, PDF, DOCX/ODT/RTF, PPTX, Images, Audio/Video, JSON, LOG, Code & ZIP) Tj',
+    '0 -18 Td',
+    '(- Executables and malformed binaries are filtered before full-buffer reads) Tj',
+    '0 -18 Td',
+    '(- Use the toolbar to print, download, or open this PDF in a full browser tab) Tj',
+    'ET',
+  ].join('\n');
+
+  const encoder = new TextEncoder();
+  const streamBytes = encoder.encode(streamLines);
+
+  const objects: string[] = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    `5 0 obj\n<< /Length ${streamBytes.byteLength} >>\nstream\n${streamLines}\nendstream\nendobj\n`,
+  ];
+
+  const header = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  let cursor = encoder.encode(header).byteLength;
+  const bodyChunks: string[] = [header];
+
+  for (const obj of objects) {
+    offsets.push(cursor);
+    bodyChunks.push(obj);
+    cursor += encoder.encode(obj).byteLength;
+  }
+
+  const xrefOffset = cursor;
+  const xrefLines = [
+    `xref\n0 ${objects.length + 1}`,
+    '0000000000 65535 f ',
+    ...offsets.slice(1).map((off) => `${String(off).padStart(10, '0')} 00000 n `),
+    'trailer',
+    `<< /Size ${objects.length + 1} /Root 1 0 R >>`,
+    'startxref',
+    String(xrefOffset),
+    '%%EOF\n',
+  ];
+
+  const fullPdf = bodyChunks.join('') + xrefLines.join('\n');
+  return encoder.encode(fullPdf).buffer;
+}
+
+async function buildPptxArrayBuffer(): Promise<ArrayBuffer> {
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+
+  zip.file(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+  <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+  <Override PartName="/ppt/slides/slide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+  <Override PartName="/ppt/slides/slide3.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+  <Override PartName="/ppt/notesSlides/notesSlide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>
+</Types>`
+  );
+
+  zip.file(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+</Relationships>`
+  );
+
+  zip.file(
+    'ppt/_rels/presentation.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide3.xml"/>
+</Relationships>`
+  );
+
+  zip.file(
+    'ppt/presentation.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:sldIdLst>
+    <p:sldId id="256" r:id="rId1"/>
+    <p:sldId id="257" r:id="rId2"/>
+    <p:sldId id="258" r:id="rId3"/>
+  </p:sldIdLst>
+</p:presentation>`
+  );
+
+  zip.file(
+    'ppt/slides/_rels/slide1.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>
+</Relationships>`
+  );
+
+  zip.file(
+    'ppt/notesSlides/notesSlide1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/>
+        <a:p><a:r><a:t>Welcome! Use the Slides outline button to jump quickly or toggle Notes at the top.</a:t></a:r></a:p>
+      </p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:notes>`
+  );
+
+  zip.file(
+    'ppt/slides/slide1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>File Viewer Online</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="3" name="Subtitle"/><p:cNvSpPr/><p:nvPr><p:ph type="subTitle"/></p:nvPr></p:nvSpPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Instant local inspection for spreadsheets, documents, PDFs, slides, images &amp; media.</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sld>`
+  );
+
+  zip.file(
+    'ppt/slides/slide2.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Format Coverage Summary</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:graphicFrame>
+      <a:graphic><a:graphicData>
+        <a:tbl>
+          <a:tr>
+            <a:tc><a:txBody><a:p><a:r><a:t>Category</a:t></a:r></a:p></a:txBody></a:tc>
+            <a:tc><a:txBody><a:p><a:r><a:t>Supported Formats</a:t></a:r></a:p></a:txBody></a:tc>
+            <a:tc><a:txBody><a:p><a:r><a:t>Size Guard</a:t></a:r></a:p></a:txBody></a:tc>
+          </a:tr>
+          <a:tr>
+            <a:tc><a:txBody><a:p><a:r><a:t>Tables &amp; Docs</a:t></a:r></a:p></a:txBody></a:tc>
+            <a:tc><a:txBody><a:p><a:r><a:t>CSV, XLSX, ODS, DOCX, ODT, RTF, PPTX, MD</a:t></a:r></a:p></a:txBody></a:tc>
+            <a:tc><a:txBody><a:p><a:r><a:t>Up to 40 MB</a:t></a:r></a:p></a:txBody></a:tc>
+          </a:tr>
+          <a:tr>
+            <a:tc><a:txBody><a:p><a:r><a:t>PDF &amp; Images</a:t></a:r></a:p></a:txBody></a:tc>
+            <a:tc><a:txBody><a:p><a:r><a:t>PDF, PNG, JPG, WebP, GIF, BMP, ICO, AVIF, SVG</a:t></a:r></a:p></a:txBody></a:tc>
+            <a:tc><a:txBody><a:p><a:r><a:t>Up to 80 MB</a:t></a:r></a:p></a:txBody></a:tc>
+          </a:tr>
+          <a:tr>
+            <a:tc><a:txBody><a:p><a:r><a:t>Archives &amp; Media</a:t></a:r></a:p></a:txBody></a:tc>
+            <a:tc><a:txBody><a:p><a:r><a:t>ZIP (50 MB), MP3, WAV, MP4, WebM, MOV</a:t></a:r></a:p></a:txBody></a:tc>
+            <a:tc><a:txBody><a:p><a:r><a:t>50 – 150 MB</a:t></a:r></a:p></a:txBody></a:tc>
+          </a:tr>
+        </a:tbl>
+      </a:graphicData></a:graphic>
+    </p:graphicFrame>
+  </p:spTree></p:cSld>
+</p:sld>`
+  );
+
+  zip.file(
+    'ppt/slides/slide3.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Built-in Safety Guard</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+    <p:sp>
+      <p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/>
+        <a:p><a:pPr lvl="0"/><a:r><a:t>Blocks executables (.exe, .msi, .dmg, .apk) before reading buffers</a:t></a:r></a:p>
+        <a:p><a:pPr lvl="0"/><a:r><a:t>Rejects disguised binary files via 64 KB magic-byte checks</a:t></a:r></a:p>
+        <a:p><a:pPr lvl="0"/><a:r><a:t>Caps .zip archives at 50 MB and blocks unsafe executable entries inside ZIPs</a:t></a:r></a:p>
+      </p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sld>`
+  );
+
+  return zip.generateAsync({ type: 'arraybuffer' });
 }
 
 async function buildDocxArrayBuffer(): Promise<ArrayBuffer> {
@@ -518,6 +728,13 @@ export async function buildSampleFile(id: string): Promise<{ name: string; buffe
     case 'xlsx': {
       const buffer = await buildXlsxArrayBuffer();
       return { name: 'budget.xlsx', buffer };
+    }
+    case 'pdf': {
+      return { name: 'sample.pdf', buffer: buildPdfSampleBuffer() };
+    }
+    case 'pptx': {
+      const buffer = await buildPptxArrayBuffer();
+      return { name: 'slides.pptx', buffer };
     }
     case 'json': {
       const bytes = encoder.encode(buildJsonSample());
