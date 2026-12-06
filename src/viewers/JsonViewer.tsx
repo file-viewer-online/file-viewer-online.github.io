@@ -1,26 +1,49 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   Code2,
   Copy,
+  Download,
   ListTree,
   Search,
+  Table2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
+import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
+import { serializeDelimited } from '../utils/csvParser';
 import { decodeBuffer } from '../utils/encoding';
 import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
 
-type JsonMode = 'tree' | 'code';
+type JsonMode = 'tree' | 'table' | 'code';
 
 interface ParsedJsonResult {
   kind: 'json' | 'jsonl' | 'error';
   value: unknown;
   lines?: unknown[];
   errorMessage?: string;
+}
+
+interface FlatJsonRow {
+  id: string;
+  depth: number;
+  keyName?: string;
+  isArrayItem: boolean;
+  value: unknown;
+  path: string;
+  rowType: 'node' | 'close';
+  braceChar: string;
+  hasChildren: boolean;
+  expanded: boolean;
+  entriesCount: number;
+  isArray: boolean;
+  selfMatch: boolean;
 }
 
 function parseJsonOrJsonl(raw: string): ParsedJsonResult {
@@ -58,28 +81,6 @@ function parseJsonOrJsonl(raw: string): ParsedJsonResult {
   }
 }
 
-function nodeContainsQuery(val: unknown, queryLower: string, keyLabel?: string): boolean {
-  if (!queryLower) return false;
-  if (keyLabel && keyLabel.toLowerCase().includes(queryLower)) return true;
-
-  if (val === null || typeof val !== 'object') {
-    return String(val).toLowerCase().includes(queryLower);
-  }
-
-  if (Array.isArray(val)) {
-    for (let i = 0; i < val.length; i += 1) {
-      if (nodeContainsQuery(val[i], queryLower, `[${i}]`)) return true;
-    }
-    return false;
-  }
-
-  const entries = Object.entries(val as Record<string, unknown>);
-  for (const [k, v] of entries) {
-    if (nodeContainsQuery(v, queryLower, k)) return true;
-  }
-  return false;
-}
-
 function countStats(val: unknown): { nodes: number; maxDepth: number } {
   let nodes = 0;
   let maxDepth = 0;
@@ -100,182 +101,145 @@ function countStats(val: unknown): { nodes: number; maxDepth: number } {
   return { nodes, maxDepth };
 }
 
-interface TreeNodeProps {
-  keyName?: string;
-  value: unknown;
-  path: string;
-  depth: number;
-  defaultExpandDepth: number;
-  expandVersion: number;
-  queryLower: string;
-  onCopy: (text: string, msg: string) => void;
+function formatPathSegment(parentPath: string, seg: string, parentIsArray: boolean): string {
+  if (parentIsArray) return `${parentPath}[${seg}]`;
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(seg)
+    ? `${parentPath}.${seg}`
+    : `${parentPath}["${seg}"]`;
 }
 
-function JsonTreeNode({
-  keyName,
-  value,
-  path,
-  depth,
-  defaultExpandDepth,
-  expandVersion,
-  queryLower,
-  onCopy,
-}: TreeNodeProps) {
-  const isObject = value !== null && typeof value === 'object';
-  const isArray = Array.isArray(value);
+function collectMatchedAncestors(
+  root: unknown,
+  queryLower: string
+): Set<string> {
+  const expandAncestors = new Set<string>();
+  if (!queryLower) return expandAncestors;
 
-  const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
-  const [lastVersion, setLastVersion] = useState(expandVersion);
+  function walk(val: unknown, path: string, keyName?: string): boolean {
+    const isObj = val !== null && typeof val === 'object';
+    let matchedHere = Boolean(keyName && keyName.toLowerCase().includes(queryLower));
+    if (!isObj && String(val).toLowerCase().includes(queryLower)) {
+      matchedHere = true;
+    }
 
-  if (lastVersion !== expandVersion) {
-    setLastVersion(expandVersion);
-    setManualExpanded(null);
+    let childMatched = false;
+    if (isObj) {
+      const isArr = Array.isArray(val);
+      const entries = isArr
+        ? (val as unknown[]).map((v, i) => [String(i), v] as const)
+        : Object.entries(val as Record<string, unknown>);
+      for (const [k, v] of entries) {
+        const childPath = formatPathSegment(path, k, isArr);
+        if (walk(v, childPath, k)) {
+          childMatched = true;
+        }
+      }
+    }
+
+    if (childMatched) {
+      expandAncestors.add(path);
+    }
+    return matchedHere || childMatched;
   }
 
-  const selfMatch = useMemo(() => {
-    if (!queryLower) return false;
-    if (keyName && keyName.toLowerCase().includes(queryLower)) return true;
-    if (!isObject) return String(value).toLowerCase().includes(queryLower);
-    return false;
-  }, [queryLower, keyName, isObject, value]);
+  walk(root, '$');
+  return expandAncestors;
+}
 
-  const descendantMatch = useMemo(() => {
-    if (!queryLower || !isObject) return false;
-    return nodeContainsQuery(value, queryLower);
-  }, [queryLower, isObject, value]);
+function flattenJsonTree(
+  root: unknown,
+  defaultExpandDepth: number,
+  overrides: Map<string, boolean>,
+  queryLower: string,
+  expandAncestors: Set<string>
+): { rows: FlatJsonRow[]; matchRowIndices: number[] } {
+  const rows: FlatJsonRow[] = [];
+  const matchRowIndices: number[] = [];
 
-  const expanded = queryLower
-    ? descendantMatch || depth < defaultExpandDepth
-    : manualExpanded !== null
-    ? manualExpanded
-    : depth < defaultExpandDepth;
+  function visit(
+    val: unknown,
+    path: string,
+    depth: number,
+    keyName: string | undefined,
+    isArrayItem: boolean
+  ) {
+    const isObj = val !== null && typeof val === 'object';
+    const isArr = Array.isArray(val);
+    const entries = isObj
+      ? isArr
+        ? (val as unknown[]).map((v, i) => [String(i), v] as const)
+        : Object.entries(val as Record<string, unknown>)
+      : [];
+    const hasChildren = isObj && entries.length > 0;
 
-  const entries = useMemo(() => {
-    if (!isObject) return [];
-    if (isArray) {
-      return (value as unknown[]).map((v, idx) => [String(idx), v] as const);
-    }
-    return Object.entries(value as Record<string, unknown>);
-  }, [isObject, isArray, value]);
+    const override = overrides.get(path);
+    const expanded = hasChildren
+      ? queryLower
+        ? override !== undefined
+          ? override
+          : expandAncestors.has(path) || depth < defaultExpandDepth
+        : override !== undefined
+        ? override
+        : depth < defaultExpandDepth
+      : false;
 
-  const renderPrimitive = () => {
-    if (value === null) return <span className="dv-json-null">null</span>;
-    if (typeof value === 'boolean') {
-      return <span className="dv-json-bool">{String(value)}</span>;
-    }
-    if (typeof value === 'number') {
-      return (
-        <span className="dv-json-num">
-          {queryLower ? highlightMatches(String(value), queryLower) : String(value)}
-        </span>
-      );
-    }
-    const text = `"${String(value)}"`;
-    return (
-      <span className="dv-json-str">
-        {queryLower ? highlightMatches(text, queryLower) : text}
-      </span>
+    const selfMatch = Boolean(
+      queryLower &&
+        ((keyName && keyName.toLowerCase().includes(queryLower)) ||
+          (!isObj && String(val).toLowerCase().includes(queryLower)))
     );
-  };
 
-  const formatPathSegment = (seg: string) =>
-    isArray ? `${path}[${seg}]` : /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(seg) ? `${path}.${seg}` : `${path}["${seg}"]`;
+    const rowIdx = rows.length;
+    if (selfMatch) matchRowIndices.push(rowIdx);
 
-  return (
-    <div className="dv-json-node">
-      <div className={`dv-json-row ${selfMatch ? 'is-match' : ''}`}>
-        {isObject && entries.length > 0 ? (
-          <button
-            type="button"
-            className="dv-json-toggle"
-            aria-label={expanded ? 'Collapse' : 'Expand'}
-            onClick={() => setManualExpanded(!expanded)}
-          >
-            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          </button>
-        ) : (
-          <span className="dv-json-spacer" />
-        )}
+    rows.push({
+      id: `n:${path}`,
+      depth,
+      keyName,
+      isArrayItem,
+      value: val,
+      path,
+      rowType: 'node',
+      braceChar: isArr ? '[' : '{',
+      hasChildren,
+      expanded,
+      entriesCount: entries.length,
+      isArray: isArr,
+      selfMatch,
+    });
 
-        <div className="dv-json-content">
-          {keyName !== undefined && (
-            <>
-              <span className="dv-json-key">
-                {isArray ? `[${keyName}]` : `"${keyName}"`}
-              </span>
-              <span className="dv-json-colon">:</span>
-            </>
-          )}
+    if (hasChildren && expanded) {
+      for (const [k, childVal] of entries) {
+        const childPath = formatPathSegment(path, k, isArr);
+        visit(childVal, childPath, depth + 1, k, isArr);
+      }
+      rows.push({
+        id: `c:${path}`,
+        depth,
+        keyName: undefined,
+        isArrayItem: false,
+        value: null,
+        path,
+        rowType: 'close',
+        braceChar: isArr ? ']' : '}',
+        hasChildren: false,
+        expanded: false,
+        entriesCount: 0,
+        isArray: isArr,
+        selfMatch: false,
+      });
+    }
+  }
 
-          {isObject ? (
-            <>
-              <span className="dv-json-brace">{isArray ? '[' : '{'}</span>
-              {(!expanded || entries.length === 0) && (
-                <>
-                  {entries.length > 0 && (
-                    <span className="dv-json-meta">
-                      {entries.length} {isArray ? 'items' : 'keys'}
-                    </span>
-                  )}
-                  <span className="dv-json-brace">{isArray ? ']' : '}'}</span>
-                </>
-              )}
-            </>
-          ) : (
-            renderPrimitive()
-          )}
+  visit(root, '$', 0, undefined, false);
+  return { rows, matchRowIndices };
+}
 
-          <span className="dv-json-actions">
-            <button
-              type="button"
-              className="dv-json-mini-btn"
-              onClick={() => onCopy(path, `Copied ${path}`)}
-              title={`Copy JSONPath: ${path}`}
-            >
-              Path
-            </button>
-            <button
-              type="button"
-              className="dv-json-mini-btn"
-              onClick={() =>
-                onCopy(
-                  typeof value === 'string' ? value : JSON.stringify(value, null, 2),
-                  'Copied value'
-                )
-              }
-              title="Copy value"
-            >
-              <Copy size={10} /> Copy
-            </button>
-          </span>
-        </div>
-      </div>
-
-      {isObject && expanded && entries.length > 0 && (
-        <>
-          <div className="dv-json-children">
-            {entries.map(([k, v]) => (
-              <JsonTreeNode
-                key={k}
-                keyName={k}
-                value={v}
-                path={formatPathSegment(k)}
-                depth={depth + 1}
-                defaultExpandDepth={defaultExpandDepth}
-                expandVersion={expandVersion}
-                queryLower={queryLower}
-                onCopy={onCopy}
-              />
-            ))}
-          </div>
-          <div className="dv-json-row">
-            <span className="dv-json-spacer" />
-            <span className="dv-json-brace">{isArray ? ']' : '}'}</span>
-          </div>
-        </>
-      )}
-    </div>
-  );
+function formatCellValue(v: unknown): string {
+  if (v === null) return 'null';
+  if (v === undefined) return '';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
 }
 
 export default function JsonViewer({
@@ -287,9 +251,15 @@ export default function JsonViewer({
 }: ViewerProps) {
   const [mode, setMode] = useState<JsonMode>('tree');
   const [query, setQuery] = useState('');
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [expandDepth, setExpandDepth] = useState(3);
-  const [expandVersion, setExpandVersion] = useState(0);
+  const [overrides, setOverrides] = useState<Map<string, boolean>>(() => new Map());
+  const [selectedNode, setSelectedNode] = useState<{ path: string; value: unknown } | null>(null);
+  const [downloadOpen, setDownloadOpen] = useState(false);
+
   const scrollRef = useRef<HTMLDivElement>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const decoded = useMemo(
     () => decodeBuffer(tab.buffer, tab.encoding),
@@ -297,6 +267,33 @@ export default function JsonViewer({
   );
 
   const parsed = useMemo(() => parseJsonOrJsonl(decoded.text), [decoded.text]);
+
+  useEffect(() => {
+    setOverrides(new Map());
+    setExpandDepth(3);
+    setSelectedNode(null);
+    setQuery('');
+    setActiveMatchIdx(0);
+    setMode('tree');
+  }, [tab.id]);
+
+  useEffect(() => {
+    if (!downloadOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setDownloadOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDownloadOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [downloadOpen]);
 
   const stats = useMemo(() => {
     if (parsed.kind === 'error') return null;
@@ -308,25 +305,142 @@ export default function JsonViewer({
     return JSON.stringify(parsed.value, null, 2);
   }, [parsed, decoded.text]);
 
-  const copyText = (text: string, msg: string) => {
-    navigator.clipboard.writeText(text).then(
-      () => onNotify(msg),
-      () => onNotify('Failed to copy — check clipboard permissions')
-    );
-  };
+  const tableData = useMemo(() => {
+    if (parsed.kind === 'error' || !Array.isArray(parsed.value) || parsed.value.length === 0) {
+      return null;
+    }
+    const items = parsed.value;
+    const sample = items.slice(0, 200);
+    const objCount = sample.filter(
+      (item) => item !== null && typeof item === 'object' && !Array.isArray(item)
+    ).length;
+    if (objCount === 0 || objCount < sample.length * 0.5) return null;
 
-  const applyExpandDepth = (depth: number) => {
-    setExpandDepth(depth);
-    setExpandVersion((v) => v + 1);
-  };
+    const colSet = new Set<string>();
+    for (const item of sample) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        for (const k of Object.keys(item as Record<string, unknown>)) {
+          colSet.add(k);
+          if (colSet.size >= 100) break;
+        }
+      }
+      if (colSet.size >= 100) break;
+    }
+    const columns = Array.from(colSet);
+    if (columns.length === 0) return null;
+
+    const rows = items.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return columns.map((_, idx) => (idx === 0 ? formatCellValue(item) : ''));
+      }
+      const rec = item as Record<string, unknown>;
+      return columns.map((col) => formatCellValue(rec[col]));
+    });
+
+    return { columns, rows };
+  }, [parsed]);
 
   const queryLower = query.trim().toLowerCase();
 
+  const expandAncestors = useMemo(() => {
+    if (!queryLower || parsed.kind === 'error') return new Set<string>();
+    return collectMatchedAncestors(parsed.value, queryLower);
+  }, [parsed.kind, parsed.value, queryLower]);
+
+  const flattened = useMemo(() => {
+    if (parsed.kind === 'error' || mode !== 'tree') {
+      return { rows: [] as FlatJsonRow[], matchRowIndices: [] as number[] };
+    }
+    return flattenJsonTree(
+      parsed.value,
+      expandDepth,
+      overrides,
+      queryLower,
+      expandAncestors
+    );
+  }, [parsed.kind, parsed.value, mode, expandDepth, overrides, queryLower, expandAncestors]);
+
+  const safeMatchIdx =
+    flattened.matchRowIndices.length > 0
+      ? Math.min(activeMatchIdx, flattened.matchRowIndices.length - 1)
+      : 0;
+
+  const filteredTableRows = useMemo(() => {
+    if (!tableData) return [];
+    if (!queryLower) return tableData.rows;
+    return tableData.rows.filter((row) =>
+      row.some((cell) => cell.toLowerCase().includes(queryLower))
+    );
+  }, [tableData, queryLower]);
+
+  const treeVirtualizer = useVirtualizer({
+    count: flattened.rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 26,
+    overscan: 20,
+  });
+
+  const tableVirtualizer = useVirtualizer({
+    count: filteredTableRows.length,
+    getScrollElement: () => tableScrollRef.current,
+    estimateSize: () => 33,
+    overscan: 14,
+  });
+
   useEffect(() => {
-    if (!queryLower || mode !== 'tree') return;
-    const match = scrollRef.current?.querySelector('.dv-json-row.is-match');
-    match?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [queryLower, mode]);
+    if (mode !== 'tree' || flattened.matchRowIndices.length === 0) return;
+    const rowIdx = flattened.matchRowIndices[safeMatchIdx];
+    if (rowIdx !== undefined) {
+      treeVirtualizer.scrollToIndex(rowIdx, { align: 'center' });
+    }
+  }, [mode, safeMatchIdx, flattened.matchRowIndices, treeVirtualizer]);
+
+  const stepMatch = (delta: 1 | -1) => {
+    if (flattened.matchRowIndices.length === 0) return;
+    setActiveMatchIdx(
+      (prev) =>
+        (prev + delta + flattened.matchRowIndices.length) % flattened.matchRowIndices.length
+    );
+  };
+
+  const toggleNode = useCallback((path: string, currentlyExpanded: boolean) => {
+    setOverrides((prev) => {
+      const next = new Map(prev);
+      next.set(path, !currentlyExpanded);
+      return next;
+    });
+  }, []);
+
+  const applyExpandDepth = (depth: number) => {
+    setExpandDepth(depth);
+    setOverrides(new Map());
+  };
+
+  const copyText = (text: string, msg: string) => {
+    void copyToClipboard(text).then((ok) =>
+      onNotify(ok ? msg : 'Failed to copy — check clipboard permissions')
+    );
+  };
+
+  const exportJson = (fmt: 'pretty' | 'min' | 'csv') => {
+    setDownloadOpen(false);
+    const base = stripExtension(tab.name);
+    if (fmt === 'pretty') {
+      downloadBlob(prettyText, `${base}.pretty.json`, 'application/json;charset=utf-8');
+      onNotify('Downloaded formatted JSON');
+    } else if (fmt === 'min') {
+      const minified = parsed.kind === 'error' ? decoded.text : JSON.stringify(parsed.value);
+      downloadBlob(minified, `${base}.min.json`, 'application/json;charset=utf-8');
+      onNotify('Downloaded minified JSON');
+    } else if (tableData) {
+      const csv = serializeDelimited([tableData.columns, ...tableData.rows], ',');
+      downloadBlob(csv, `${base}.csv`, 'text/csv;charset=utf-8');
+      onNotify(`Downloaded ${formatNumber(tableData.rows.length)} rows as CSV`);
+    }
+  };
+
+  const activeMatchRowIdx =
+    flattened.matchRowIndices.length > 0 ? flattened.matchRowIndices[safeMatchIdx] : -1;
 
   return (
     <div className="dv-json-wrap">
@@ -343,6 +457,18 @@ export default function JsonViewer({
               <ListTree size={13} />
               <span>Tree</span>
             </button>
+            {tableData && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'table'}
+                className={`dv-segmented-btn ${mode === 'table' ? 'is-active' : ''}`}
+                onClick={() => setMode('table')}
+              >
+                <Table2 size={13} />
+                <span>Table</span>
+              </button>
+            )}
             <button
               type="button"
               role="tab"
@@ -366,22 +492,66 @@ export default function JsonViewer({
               placeholder="Search keys or values…"
               aria-label="Search keys or values"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveMatchIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && mode === 'tree') {
+                  e.preventDefault();
+                  stepMatch(e.shiftKey ? -1 : 1);
+                } else if (e.key === 'Escape' && query) {
+                  e.stopPropagation();
+                  setQuery('');
+                }
+              }}
             />
             {!query && <kbd className="dv-search-kbd">/</kbd>}
             <span className="dv-search-meta">
               {query && (
-                <button
-                  type="button"
-                  className="dv-search-clear"
-                  aria-label="Clear search"
-                  onClick={() => setQuery('')}
-                >
-                  <X size={12} />
-                </button>
+                <>
+                  {mode === 'tree' && (
+                    <span>
+                      {flattened.matchRowIndices.length > 0
+                        ? `${safeMatchIdx + 1}/${formatNumber(flattened.matchRowIndices.length)}`
+                        : '0'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="dv-search-clear"
+                    aria-label="Clear search"
+                    onClick={() => setQuery('')}
+                  >
+                    <X size={12} />
+                  </button>
+                </>
               )}
             </span>
           </div>
+
+          {mode === 'tree' && query && flattened.matchRowIndices.length > 0 && (
+            <div className="dv-toolbar-group" style={{ gap: 4 }}>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                title="Previous match (Shift+Enter)"
+                aria-label="Previous match"
+                onClick={() => stepMatch(-1)}
+              >
+                <ArrowUp size={13} />
+              </button>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                title="Next match (Enter)"
+                aria-label="Next match"
+                onClick={() => stepMatch(1)}
+              >
+                <ArrowDown size={13} />
+              </button>
+            </div>
+          )}
 
           {mode === 'tree' && parsed.kind !== 'error' && (
             <div className="dv-toolbar-group" style={{ gap: 4 }}>
@@ -414,6 +584,36 @@ export default function JsonViewer({
             <Copy size={13} />
             <span>Copy</span>
           </button>
+
+          <div className="dv-menu" ref={menuRef}>
+            <button
+              type="button"
+              className="dv-btn"
+              aria-haspopup="menu"
+              aria-expanded={downloadOpen}
+              onClick={() => setDownloadOpen((v) => !v)}
+            >
+              <Download size={13} />
+              <span>Export</span>
+              <ChevronDown size={12} />
+            </button>
+            {downloadOpen && (
+              <div className="dv-menu-pop" role="menu">
+                <button type="button" role="menuitem" onClick={() => exportJson('pretty')}>
+                  Download pretty JSON
+                </button>
+                <button type="button" role="menuitem" onClick={() => exportJson('min')}>
+                  Download minified JSON
+                </button>
+                {tableData && (
+                  <button type="button" role="menuitem" onClick={() => exportJson('csv')}>
+                    Download as CSV
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
           <span className="dv-divider-v" aria-hidden="true" />
           <FormatEncodingControls
             kind={tab.kind}
@@ -431,60 +631,273 @@ export default function JsonViewer({
         </div>
       )}
 
-      <div className="dv-json-scroll" ref={scrollRef}>
-        {parsed.kind === 'error' ? (
-          <pre className="dv-json-code">{decoded.text}</pre>
-        ) : mode === 'code' ? (
-          <pre className="dv-json-code">
-            {queryLower ? highlightMatches(prettyText, query.trim()) : prettyText}
-          </pre>
-        ) : parsed.kind === 'jsonl' && parsed.lines ? (
-          <div className="dv-jsonl-list">
-            {parsed.lines.map((item, idx) => {
-              if (queryLower && !nodeContainsQuery(item, queryLower)) {
-                return null;
-              }
-              return (
-                <div key={idx} className="dv-jsonl-card">
-                  <div className="dv-jsonl-card-head">
-                    <span>Record #{idx + 1}</span>
-                    <button
-                      type="button"
-                      className="dv-json-mini-btn"
-                      onClick={() => copyText(JSON.stringify(item, null, 2), `Copied record #${idx + 1}`)}
-                    >
-                      <Copy size={10} /> Copy
-                    </button>
-                  </div>
-                  <div className="dv-jsonl-card-body dv-json-tree">
-                    <JsonTreeNode
-                      value={item}
-                      path={`$[${idx}]`}
-                      depth={0}
-                      defaultExpandDepth={expandDepth}
-                      expandVersion={expandVersion}
-                      queryLower={queryLower}
-                      onCopy={copyText}
-                    />
-                  </div>
+      {mode === 'table' && tableData && parsed.kind !== 'error' ? (
+        <div className="dv-csv-scroll" ref={tableScrollRef}>
+          <div
+            className="dv-csv-table-inner"
+            style={{ width: 56 + tableData.columns.length * 168 }}
+          >
+            <div className="dv-csv-header" role="row">
+              <div className="dv-csv-rownum-head">#</div>
+              {tableData.columns.map((col, idx) => (
+                <div
+                  key={idx}
+                  role="columnheader"
+                  className="dv-csv-th"
+                  style={{ width: 168, cursor: 'default' }}
+                  title={col}
+                >
+                  <span className="dv-csv-th-label">{col}</span>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+            <div
+              className="dv-csv-body"
+              style={{ height: tableVirtualizer.getTotalSize() }}
+            >
+              {tableVirtualizer.getVirtualItems().map((vRow) => {
+                const row = filteredTableRows[vRow.index];
+                return (
+                  <div
+                    key={vRow.key}
+                    role="row"
+                    className={`dv-csv-row ${vRow.index % 2 === 1 ? 'is-alt' : ''}`}
+                    style={{
+                      height: vRow.size,
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                  >
+                    <div className="dv-csv-rownum" style={{ cursor: 'default' }}>
+                      {vRow.index + 1}
+                    </div>
+                    {row.map((val, cIdx) => (
+                      <div
+                        key={cIdx}
+                        role="cell"
+                        className="dv-csv-cell"
+                        style={{ width: 168, cursor: 'copy' }}
+                        onClick={() => {
+                          if (val) copyText(val, 'Copied value');
+                        }}
+                        title={val ? `${val}\n(Click to copy)` : 'Empty'}
+                      >
+                        <span className="dv-csv-cell-text">
+                          {val ? (
+                            queryLower ? (
+                              highlightMatches(val, query.trim())
+                            ) : (
+                              val
+                            )
+                          ) : (
+                            <span className="dv-csv-empty-cell">—</span>
+                          )}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        ) : (
-          <div className="dv-json-tree">
-            <JsonTreeNode
-              value={parsed.value}
-              path="$"
-              depth={0}
-              defaultExpandDepth={expandDepth}
-              expandVersion={expandVersion}
-              queryLower={queryLower}
-              onCopy={copyText}
-            />
+        </div>
+      ) : (
+        <div className="dv-json-scroll" ref={scrollRef}>
+          {parsed.kind === 'error' ? (
+            <pre className="dv-json-code">{decoded.text}</pre>
+          ) : mode === 'code' ? (
+            <pre className="dv-json-code">
+              {queryLower ? highlightMatches(prettyText, query.trim()) : prettyText}
+            </pre>
+          ) : (
+            <div
+              className="dv-json-virtual-inner"
+              style={{ height: treeVirtualizer.getTotalSize() }}
+            >
+              {treeVirtualizer.getVirtualItems().map((vRow) => {
+                const row = flattened.rows[vRow.index];
+                const isSelected =
+                  row.rowType === 'node' && selectedNode?.path === row.path;
+                const isActiveMatch = vRow.index === activeMatchRowIdx;
+
+                return (
+                  <div
+                    key={vRow.key}
+                    data-index={vRow.index}
+                    ref={treeVirtualizer.measureElement}
+                    className="dv-json-vrow"
+                    style={{ transform: `translateY(${vRow.start}px)` }}
+                  >
+                    <div
+                      className={`dv-json-row ${row.selfMatch ? 'is-match' : ''} ${
+                        isSelected || isActiveMatch ? 'is-selected' : ''
+                      }`}
+                      style={{ paddingLeft: 6 + row.depth * 20 }}
+                      onClick={() => {
+                        if (row.rowType === 'node') {
+                          setSelectedNode({ path: row.path, value: row.value });
+                        }
+                      }}
+                    >
+                      {row.rowType === 'close' ? (
+                        <>
+                          <span className="dv-json-spacer" />
+                          <span className="dv-json-brace">{row.braceChar}</span>
+                        </>
+                      ) : (
+                        <>
+                          {row.hasChildren ? (
+                            <button
+                              type="button"
+                              className="dv-json-toggle"
+                              aria-label={row.expanded ? 'Collapse' : 'Expand'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleNode(row.path, row.expanded);
+                              }}
+                            >
+                              {row.expanded ? (
+                                <ChevronDown size={13} />
+                              ) : (
+                                <ChevronRight size={13} />
+                              )}
+                            </button>
+                          ) : (
+                            <span className="dv-json-spacer" />
+                          )}
+
+                          <div className="dv-json-content">
+                            {row.keyName !== undefined && (
+                              <>
+                                <span className="dv-json-key">
+                                  {row.isArrayItem
+                                    ? `[${row.keyName}]`
+                                    : queryLower
+                                    ? highlightMatches(`"${row.keyName}"`, query.trim())
+                                    : `"${row.keyName}"`}
+                                </span>
+                                <span className="dv-json-colon">:</span>
+                              </>
+                            )}
+
+                            {row.value !== null && typeof row.value === 'object' ? (
+                              <>
+                                <span className="dv-json-brace">{row.braceChar}</span>
+                                {(!row.expanded || row.entriesCount === 0) && (
+                                  <>
+                                    {row.entriesCount > 0 && (
+                                      <span className="dv-json-meta">
+                                        {row.entriesCount} {row.isArray ? 'items' : 'keys'}
+                                      </span>
+                                    )}
+                                    <span className="dv-json-brace">
+                                      {row.isArray ? ']' : '}'}
+                                    </span>
+                                  </>
+                                )}
+                              </>
+                            ) : row.value === null ? (
+                              <span className="dv-json-null">null</span>
+                            ) : typeof row.value === 'boolean' ? (
+                              <span className="dv-json-bool">{String(row.value)}</span>
+                            ) : typeof row.value === 'number' ? (
+                              <span className="dv-json-num">
+                                {queryLower
+                                  ? highlightMatches(String(row.value), query.trim())
+                                  : String(row.value)}
+                              </span>
+                            ) : (
+                              <span className="dv-json-str">
+                                {queryLower
+                                  ? highlightMatches(`"${String(row.value)}"`, query.trim())
+                                  : `"${String(row.value)}"`}
+                              </span>
+                            )}
+
+                            <span className="dv-json-actions">
+                              <button
+                                type="button"
+                                className="dv-json-mini-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  copyText(row.path, `Copied ${row.path}`);
+                                }}
+                                title={`Copy JSONPath: ${row.path}`}
+                              >
+                                Path
+                              </button>
+                              <button
+                                type="button"
+                                className="dv-json-mini-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  copyText(
+                                    typeof row.value === 'string'
+                                      ? row.value
+                                      : JSON.stringify(row.value, null, 2),
+                                    'Copied value'
+                                  );
+                                }}
+                                title="Copy value"
+                              >
+                                <Copy size={10} /> Copy
+                              </button>
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {mode === 'tree' && parsed.kind !== 'error' && (
+        <footer className="dv-status-bar">
+          <div className="dv-status-left">
+            {selectedNode ? (
+              <>
+                <span className="dv-status-muted">JSONPath:</span>
+                <span className="dv-status-val" title={selectedNode.path}>
+                  {selectedNode.path}
+                </span>
+                <button
+                  type="button"
+                  className="dv-json-mini-btn"
+                  onClick={() => copyText(selectedNode.path, `Copied ${selectedNode.path}`)}
+                >
+                  <Copy size={10} /> Path
+                </button>
+                <button
+                  type="button"
+                  className="dv-json-mini-btn"
+                  onClick={() =>
+                    copyText(
+                      typeof selectedNode.value === 'string'
+                        ? selectedNode.value
+                        : JSON.stringify(selectedNode.value, null, 2),
+                      'Copied value'
+                    )
+                  }
+                >
+                  <Copy size={10} /> Value
+                </button>
+              </>
+            ) : (
+              <span className="dv-status-muted">
+                Click any node to inspect JSONPath · Press / to search
+              </span>
+            )}
           </div>
-        )}
-      </div>
+          {stats && (
+            <div className="dv-status-right">
+              <span>{formatNumber(flattened.rows.length)} visible rows</span>
+            </div>
+          )}
+        </footer>
+      )}
     </div>
   );
 }

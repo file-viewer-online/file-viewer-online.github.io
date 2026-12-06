@@ -1,4 +1,13 @@
-export type FileKind = 'csv' | 'json' | 'log' | 'docx' | 'doc' | 'markdown';
+export type FileKind =
+  | 'csv'
+  | 'xlsx'
+  | 'json'
+  | 'log'
+  | 'docx'
+  | 'doc'
+  | 'markdown'
+  | 'code'
+  | 'zip';
 
 export type EncodingChoice =
   | 'auto'
@@ -34,4 +43,23 @@ export interface ViewerProps {
   onChangeEncoding: (id: string, encoding: EncodingChoice) => void;
   onNotify: (message: string) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  onOpenGeneratedFile?: (name: string, buffer: ArrayBuffer) => void;
+}
+
+export interface LaunchFileHandle {
+  getFile: () => Promise<File>;
+}
+
+export interface LaunchParams {
+  files: LaunchFileHandle[];
+}
+
+export interface LaunchQueue {
+  setConsumer: (consumer: (launchParams: LaunchParams) => void) => void;
+}
+
+declare global {
+  interface Window {
+    launchQueue?: LaunchQueue;
+  }
 }

@@ -5,6 +5,7 @@ const EXT_MAP: Record<string, FileKind> = {
   csv: 'csv',
   tsv: 'csv',
   tab: 'csv',
+  xlsx: 'xlsx',
   json: 'json',
   jsonl: 'json',
   ndjson: 'json',
@@ -17,6 +18,44 @@ const EXT_MAP: Record<string, FileKind> = {
   md: 'markdown',
   markdown: 'markdown',
   mdx: 'markdown',
+  zip: 'zip',
+  yaml: 'code',
+  yml: 'code',
+  toml: 'code',
+  ini: 'code',
+  conf: 'code',
+  cfg: 'code',
+  env: 'code',
+  properties: 'code',
+  xml: 'code',
+  svg: 'code',
+  html: 'code',
+  htm: 'code',
+  css: 'code',
+  scss: 'code',
+  less: 'code',
+  js: 'code',
+  jsx: 'code',
+  mjs: 'code',
+  cjs: 'code',
+  ts: 'code',
+  tsx: 'code',
+  py: 'code',
+  go: 'code',
+  rs: 'code',
+  java: 'code',
+  c: 'code',
+  h: 'code',
+  cpp: 'code',
+  hpp: 'code',
+  cs: 'code',
+  sh: 'code',
+  bash: 'code',
+  zsh: 'code',
+  sql: 'code',
+  dockerfile: 'code',
+  diff: 'code',
+  patch: 'code',
 };
 
 function hasBytes(bytes: Uint8Array, prefix: number[]): boolean {
@@ -24,9 +63,22 @@ function hasBytes(bytes: Uint8Array, prefix: number[]): boolean {
   return prefix.every((b, idx) => bytes[idx] === b);
 }
 
+function sniffZipOfficeKind(bytes: Uint8Array): 'docx' | 'xlsx' | 'zip' {
+  // Inspect up to first 64 KB of zip header/central-directory names for Office markers
+  const slice = bytes.subarray(0, Math.min(bytes.length, 65536));
+  const ascii = new TextDecoder('latin1').decode(slice);
+  if (ascii.includes('word/document.xml') || ascii.includes('word/')) {
+    return 'docx';
+  }
+  if (ascii.includes('xl/workbook.xml') || ascii.includes('xl/')) {
+    return 'xlsx';
+  }
+  return 'zip';
+}
+
 export function sniffTextKind(text: string): FileKind {
   const trimmed = text.trim();
-  if (!trimmed) return 'log';
+  if (!trimmed) return 'code';
 
   // JSON check
   if (
@@ -41,7 +93,7 @@ export function sniffTextKind(text: string): FileKind {
     }
   }
 
-  // JSONL check (first 5 non-empty lines all valid JSON objects/arrays)
+  // JSONL check
   const lines = trimmed
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -80,13 +132,86 @@ export function sniffTextKind(text: string): FileKind {
     }
   }
 
-  // Markdown detection (headings, code fences, lists, tables, frontmatter)
+  // Markdown detection
   const mdRegex = /^(?:#{1,6}\s+|```|---\s*$|>\s+|[-*+]\s+\[[ xX]\]|\|.+\|)/m;
   if (mdRegex.test(trimmed)) {
     return 'markdown';
   }
 
-  return 'log';
+  return 'code';
+}
+
+export function detectCodeLanguage(filename: string): string {
+  const lower = filename.toLowerCase();
+  const base = lower.split('/').pop() ?? lower;
+  if (base === 'dockerfile' || base.startsWith('dockerfile.')) return 'dockerfile';
+  if (base.startsWith('.env')) return 'ini';
+
+  const ext = base.includes('.') ? base.split('.').pop() ?? '' : '';
+  switch (ext) {
+    case 'yml':
+    case 'yaml':
+      return 'yaml';
+    case 'toml':
+    case 'ini':
+    case 'conf':
+    case 'cfg':
+    case 'env':
+    case 'properties':
+      return 'ini';
+    case 'xml':
+    case 'html':
+    case 'htm':
+    case 'svg':
+      return 'xml';
+    case 'css':
+    case 'scss':
+    case 'less':
+      return 'css';
+    case 'js':
+    case 'jsx':
+    case 'mjs':
+    case 'cjs':
+      return 'javascript';
+    case 'ts':
+    case 'tsx':
+      return 'typescript';
+    case 'py':
+      return 'python';
+    case 'go':
+      return 'go';
+    case 'rs':
+      return 'rust';
+    case 'java':
+      return 'java';
+    case 'c':
+    case 'h':
+      return 'c';
+    case 'cpp':
+    case 'hpp':
+      return 'cpp';
+    case 'cs':
+      return 'csharp';
+    case 'sh':
+    case 'bash':
+    case 'zsh':
+      return 'bash';
+    case 'sql':
+      return 'sql';
+    case 'diff':
+    case 'patch':
+      return 'diff';
+    case 'json':
+    case 'jsonl':
+    case 'ndjson':
+    case 'geojson':
+      return 'json';
+    case 'md':
+    case 'markdown':
+      return 'markdown';
+    default:
+      return 'plaintext';
+  }
 }
 
 export function detectFileKind(name: string, buffer: ArrayBuffer): {
@@ -94,20 +219,36 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
   detectedEncoding: string;
 } {
   const bytes = new Uint8Array(buffer);
-  const ext = name.includes('.') ? name.split('.').pop()?.toLowerCase() ?? '' : '';
+  const baseName = name.split('/').pop()?.toLowerCase() ?? '';
+  const ext = baseName.includes('.') ? baseName.split('.').pop() ?? '' : '';
 
-  // Magic bytes for Office documents
+  // Magic bytes for Office & ZIP archives
   if (hasBytes(bytes, [0xd0, 0xcf, 0x11, 0xe0])) {
     return { kind: 'doc', detectedEncoding: 'Binary OLE2' };
   }
   if (hasBytes(bytes, [0x50, 0x4b, 0x03, 0x04])) {
-    return { kind: 'docx', detectedEncoding: 'ZIP / OOXML' };
+    if (ext === 'docx') return { kind: 'docx', detectedEncoding: 'ZIP / OOXML' };
+    if (ext === 'xlsx') return { kind: 'xlsx', detectedEncoding: 'ZIP / OOXML' };
+    if (ext === 'zip') return { kind: 'zip', detectedEncoding: 'ZIP Archive' };
+    const zipKind = sniffZipOfficeKind(bytes);
+    return {
+      kind: zipKind,
+      detectedEncoding: zipKind === 'zip' ? 'ZIP Archive' : 'ZIP / OOXML',
+    };
+  }
+
+  if (baseName === 'dockerfile' || baseName.startsWith('dockerfile.') || baseName.startsWith('.env')) {
+    const { encoding } = decodeBuffer(buffer, 'auto');
+    return { kind: 'code', detectedEncoding: encoding };
   }
 
   if (ext && EXT_MAP[ext]) {
     const mapped = EXT_MAP[ext];
-    if (mapped === 'docx' || mapped === 'doc') {
+    if (mapped === 'docx' || mapped === 'doc' || mapped === 'xlsx') {
       return { kind: mapped, detectedEncoding: 'Binary' };
+    }
+    if (mapped === 'zip') {
+      return { kind: 'zip', detectedEncoding: 'ZIP Archive' };
     }
     const { encoding } = decodeBuffer(buffer, 'auto');
     return { kind: mapped, detectedEncoding: encoding };
@@ -125,11 +266,14 @@ export const FORMAT_META: Record<
   { label: string; shortLabel: string; description: string }
 > = {
   csv: { label: 'CSV / TSV Table', shortLabel: 'CSV', description: 'CSV, TSV and delimited tables' },
+  xlsx: { label: 'Excel (.xlsx)', shortLabel: 'XLSX', description: 'Excel spreadsheets' },
   json: { label: 'JSON / JSONL', shortLabel: 'JSON', description: 'JSON and newline-delimited JSON' },
   log: { label: 'Log File', shortLabel: 'LOG', description: 'Application and system logs' },
   docx: { label: 'Word (.docx)', shortLabel: 'DOCX', description: 'Word documents' },
   doc: { label: 'Word (.doc)', shortLabel: 'DOC', description: 'Legacy Word binary documents' },
   markdown: { label: 'Markdown', shortLabel: 'MD', description: 'Markdown documents with math' },
+  code: { label: 'Code / Text', shortLabel: 'CODE', description: 'Source code, config and text' },
+  zip: { label: 'ZIP Archive', shortLabel: 'ZIP', description: 'Compressed ZIP archive' },
 };
 
-export const SWITCHABLE_TEXT_KINDS: FileKind[] = ['csv', 'json', 'log', 'markdown'];
+export const SWITCHABLE_TEXT_KINDS: FileKind[] = ['csv', 'json', 'log', 'markdown', 'code'];

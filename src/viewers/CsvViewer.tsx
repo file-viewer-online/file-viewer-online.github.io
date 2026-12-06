@@ -3,25 +3,59 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronDown,
   Copy,
+  Download,
   Rows3,
   Search,
   Table2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
-import { isNumericValue, parseCsvText } from '../utils/csvParser';
+import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
+import {
+  buildTableFromRawRows,
+  isNumericValue,
+  parseCsvText,
+  serializeDelimited,
+} from '../utils/csvParser';
 import { decodeBuffer } from '../utils/encoding';
 import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
+import { parseXlsxWorkbook, type XlsxSheetRaw } from '../utils/xlsxParser';
 
 type SortDirection = 'asc' | 'desc' | null;
 
 interface SortState {
   col: number;
   dir: SortDirection;
+}
+
+interface SelectedCell {
+  visIdx: number;
+  colIdx: number;
+}
+
+interface EditingCell {
+  dataIdx: number;
+  colIdx: number;
+  visIdx: number;
+  draft: string;
+}
+
+interface UndoEntry {
+  key: string;
+  prev: string | undefined;
+}
+
+function visualWidth(str: string): number {
+  let w = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    w += str.charCodeAt(i) > 255 ? 2 : 1;
+  }
+  return w;
 }
 
 export default function CsvViewer({
@@ -31,34 +65,158 @@ export default function CsvViewer({
   onNotify,
   searchInputRef,
 }: ViewerProps) {
+  const isXlsx = tab.kind === 'xlsx';
+
   const [hasHeader, setHasHeader] = useState(true);
   const [compact, setCompact] = useState(true);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortState>({ col: -1, dir: null });
   const [colWidths, setColWidths] = useState<number[]>([]);
   const [selectedRowIdx, setSelectedRowIdx] = useState<number | null>(null);
+  const [selectedCell, setSelectedCell] = useState<SelectedCell | null>(null);
+  const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
+  const [edits, setEdits] = useState<Map<string, string>>(() => new Map());
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [resizingCol, setResizingCol] = useState<number | null>(null);
+  const [downloadOpen, setDownloadOpen] = useState(false);
+
+  // Excel workbook state
+  const [sheets, setSheets] = useState<XlsxSheetRaw[]>([]);
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [xlsxLoading, setXlsxLoading] = useState(isXlsx);
+  const [xlsxError, setXlsxError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const decoded = useMemo(
-    () => decodeBuffer(tab.buffer, tab.encoding),
-    [tab.buffer, tab.encoding]
-  );
+  useEffect(() => {
+    if (!isXlsx) {
+      setSheets([]);
+      setXlsxLoading(false);
+      setXlsxError(null);
+      return;
+    }
 
-  const parsed = useMemo(
-    () => parseCsvText(decoded.text, hasHeader),
-    [decoded.text, hasHeader]
-  );
+    let cancelled = false;
+    setXlsxLoading(true);
+    setXlsxError(null);
+    setActiveSheetIdx(0);
+
+    parseXlsxWorkbook(tab.buffer.slice(0))
+      .then((loaded) => {
+        if (cancelled) return;
+        setSheets(loaded);
+        setXlsxLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setXlsxError(err instanceof Error ? err.message : 'Failed to parse Excel workbook');
+        setXlsxLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tab.id, tab.buffer, isXlsx]);
+
+  // Reset edits when switching files
+  useEffect(() => {
+    setEdits(new Map());
+    setUndoStack([]);
+    setSelectedCell(null);
+    setEditingCell(null);
+    setSelectedRowIdx(null);
+    setQuery('');
+  }, [tab.id]);
+
+  const decoded = useMemo(() => {
+    if (isXlsx) return { text: '', encoding: 'XLSX' };
+    return decodeBuffer(tab.buffer, tab.encoding);
+  }, [isXlsx, tab.buffer, tab.encoding]);
+
+  const parsed = useMemo(() => {
+    if (isXlsx) {
+      const sheet = sheets[activeSheetIdx];
+      if (!sheet) {
+        return buildTableFromRawRows([], hasHeader, ',', 'XLSX');
+      }
+      return buildTableFromRawRows(sheet.rawRows, hasHeader, ',', sheet.name);
+    }
+    return parseCsvText(decoded.text, hasHeader);
+  }, [isXlsx, sheets, activeSheetIdx, decoded.text, hasHeader]);
 
   useEffect(() => {
     setColWidths(parsed.defaultWidths);
     setSort({ col: -1, dir: null });
     setSelectedRowIdx(null);
-  }, [tab.id, parsed.defaultWidths]);
+    setSelectedCell(null);
+    setEditingCell(null);
+  }, [tab.id, activeSheetIdx, parsed.defaultWidths]);
 
   const effectiveWidths =
     colWidths.length === parsed.headers.length ? colWidths : parsed.defaultWidths;
+
+  const makeEditKey = useCallback(
+    (dataIdx: number, colIdx: number) => `${activeSheetIdx}:${dataIdx}:${colIdx}`,
+    [activeSheetIdx]
+  );
+
+  const getCellValue = useCallback(
+    (dataIdx: number, colIdx: number): string => {
+      const key = makeEditKey(dataIdx, colIdx);
+      const edited = edits.get(key);
+      if (edited !== undefined) return edited;
+      return parsed.rows[dataIdx]?.[colIdx] ?? '';
+    },
+    [edits, makeEditKey, parsed.rows]
+  );
+
+  const commitEdit = useCallback(
+    (dataIdx: number, colIdx: number, nextVal: string) => {
+      const key = makeEditKey(dataIdx, colIdx);
+      const original = parsed.rows[dataIdx]?.[colIdx] ?? '';
+      const current = edits.get(key) ?? original;
+      if (nextVal === current) return;
+
+      const prevEdited = edits.get(key);
+      setUndoStack((prev) => [...prev.slice(-99), { key, prev: prevEdited }]);
+      setEdits((prev) => {
+        const next = new Map(prev);
+        if (nextVal === original) {
+          next.delete(key);
+        } else {
+          next.set(key, nextVal);
+        }
+        return next;
+      });
+    },
+    [edits, makeEditKey, parsed.rows]
+  );
+
+  const undoLastEdit = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setEdits((curEdits) => {
+        const next = new Map(curEdits);
+        if (last.prev === undefined) {
+          next.delete(last.key);
+        } else {
+          next.set(last.key, last.prev);
+        }
+        return next;
+      });
+      onNotify('Undid last cell edit');
+      return prev.slice(0, -1);
+    });
+  }, [onNotify]);
+
+  const revertAllEdits = () => {
+    setEdits(new Map());
+    setUndoStack([]);
+    setEditingCell(null);
+    onNotify('Reverted all edits');
+  };
 
   const filteredAndSortedIndices = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -69,10 +227,10 @@ export default function CsvViewer({
         indices.push(i);
         continue;
       }
-      const row = parsed.rows[i];
       let matched = false;
-      for (let c = 0; c < row.length; c += 1) {
-        if (row[c].toLowerCase().includes(q)) {
+      for (let c = 0; c < parsed.headers.length; c += 1) {
+        const val = getCellValue(i, c);
+        if (val.toLowerCase().includes(q)) {
           matched = true;
           break;
         }
@@ -86,8 +244,8 @@ export default function CsvViewer({
       const isNumCol = parsed.numericCols[col];
 
       indices.sort((aIdx, bIdx) => {
-        const av = parsed.rows[aIdx]?.[col]?.trim() ?? '';
-        const bv = parsed.rows[bIdx]?.[col]?.trim() ?? '';
+        const av = getCellValue(aIdx, col).trim();
+        const bv = getCellValue(bIdx, col).trim();
         if (!av && !bv) return 0;
         if (!av) return 1;
         if (!bv) return -1;
@@ -102,7 +260,7 @@ export default function CsvViewer({
     }
 
     return indices;
-  }, [parsed.rows, parsed.numericCols, query, sort]);
+  }, [parsed.rows.length, parsed.headers.length, parsed.numericCols, query, sort, getCellValue]);
 
   const rowHeight = compact ? 33 : 43;
 
@@ -117,15 +275,57 @@ export default function CsvViewer({
     rowVirtualizer.measure();
   }, [rowHeight, rowVirtualizer]);
 
+  // Close download popover on outside click or Escape
   useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && selectedRowIdx !== null) {
-        setSelectedRowIdx(null);
+    if (!downloadOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setDownloadOpen(false);
       }
     };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [selectedRowIdx]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDownloadOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [downloadOpen]);
+
+  const stepDrawerRow = useCallback(
+    (delta: 1 | -1) => {
+      if (selectedRowIdx === null || filteredAndSortedIndices.length === 0) return;
+      const curVis = filteredAndSortedIndices.indexOf(selectedRowIdx);
+      const base = curVis === -1 ? 0 : curVis;
+      const nextVis =
+        (base + delta + filteredAndSortedIndices.length) % filteredAndSortedIndices.length;
+      const nextDataIdx = filteredAndSortedIndices[nextVis];
+      setSelectedRowIdx(nextDataIdx);
+      rowVirtualizer.scrollToIndex(nextVis, { align: 'auto' });
+    },
+    [selectedRowIdx, filteredAndSortedIndices, rowVirtualizer]
+  );
+
+  useEffect(() => {
+    if (selectedRowIdx === null) return;
+    const handleDrawerKeys = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedRowIdx(null);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        stepDrawerRow(-1);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        stepDrawerRow(1);
+      }
+    };
+    window.addEventListener('keydown', handleDrawerKeys);
+    return () => window.removeEventListener('keydown', handleDrawerKeys);
+  }, [selectedRowIdx, stepDrawerRow]);
 
   const toggleSort = (colIdx: number) => {
     setSort((prev) => {
@@ -143,7 +343,8 @@ export default function CsvViewer({
       const delta = moveEvent.clientX - startX;
       const next = Math.min(640, Math.max(68, initialWidth + delta));
       setColWidths((prev) => {
-        const base = prev.length === parsed.headers.length ? prev.slice() : parsed.defaultWidths.slice();
+        const base =
+          prev.length === parsed.headers.length ? prev.slice() : parsed.defaultWidths.slice();
         base[colIdx] = next;
         return base;
       });
@@ -159,12 +360,194 @@ export default function CsvViewer({
     window.addEventListener('mouseup', onUp);
   };
 
+  const autoFitColumn = (colIdx: number) => {
+    let maxVisual = visualWidth(parsed.headers[colIdx] ?? '');
+    const checkCount = Math.min(filteredAndSortedIndices.length, 200);
+    for (let i = 0; i < checkCount; i += 1) {
+      const dataIdx = filteredAndSortedIndices[i];
+      const val = getCellValue(dataIdx, colIdx);
+      const firstLine = val.split(/\r?\n/, 1)[0] ?? '';
+      const vw = visualWidth(firstLine);
+      if (vw > maxVisual) maxVisual = vw;
+    }
+    const nextWidth = Math.min(640, Math.max(76, maxVisual * 8 + 34));
+    setColWidths((prev) => {
+      const base =
+        prev.length === parsed.headers.length ? prev.slice() : parsed.defaultWidths.slice();
+      base[colIdx] = nextWidth;
+      return base;
+    });
+  };
+
   const copyText = (text: string, label: string) => {
-    navigator.clipboard.writeText(text).then(
-      () => onNotify(label),
-      () => onNotify('Failed to copy — check clipboard permissions')
+    void copyToClipboard(text).then((ok) =>
+      onNotify(ok ? label : 'Failed to copy — check clipboard permissions')
     );
   };
+
+  const exportVisible = (format: 'csv' | 'tsv' | 'json' | 'copy-tsv') => {
+    setDownloadOpen(false);
+    const visibleRows = filteredAndSortedIndices.map((dataIdx) =>
+      parsed.headers.map((_, c) => getCellValue(dataIdx, c))
+    );
+    const baseName = stripExtension(tab.name);
+    const sheetSuffix =
+      isXlsx && sheets[activeSheetIdx] ? `-${sheets[activeSheetIdx].name}` : '';
+
+    if (format === 'json') {
+      const objects = visibleRows.map((row) => {
+        const obj: Record<string, string> = {};
+        parsed.headers.forEach((h, c) => {
+          obj[h] = row[c] ?? '';
+        });
+        return obj;
+      });
+      downloadBlob(
+        JSON.stringify(objects, null, 2),
+        `${baseName}${sheetSuffix}.json`,
+        'application/json;charset=utf-8'
+      );
+      onNotify(`Exported ${formatNumber(visibleRows.length)} rows as JSON`);
+      return;
+    }
+
+    const matrix = hasHeader ? [parsed.headers, ...visibleRows] : visibleRows;
+    const delim = format === 'csv' ? ',' : '\t';
+    const text = serializeDelimited(matrix, delim);
+
+    if (format === 'copy-tsv') {
+      copyText(text, `Copied ${formatNumber(visibleRows.length)} rows as TSV`);
+      return;
+    }
+
+    const ext = format === 'csv' ? 'csv' : 'tsv';
+    const mime =
+      format === 'csv' ? 'text/csv;charset=utf-8' : 'text/tab-separated-values;charset=utf-8';
+    downloadBlob(text, `${baseName}${sheetSuffix}.${ext}`, mime);
+    onNotify(`Downloaded ${formatNumber(visibleRows.length)} rows as ${ext.toUpperCase()}`);
+  };
+
+  const startEditingAt = (visIdx: number, colIdx: number) => {
+    const dataIdx = filteredAndSortedIndices[visIdx];
+    if (dataIdx === undefined) return;
+    setSelectedCell({ visIdx, colIdx });
+    setEditingCell({
+      dataIdx,
+      colIdx,
+      visIdx,
+      draft: getCellValue(dataIdx, colIdx),
+    });
+  };
+
+  const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (editingCell) return;
+
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if (undoStack.length > 0) {
+        e.preventDefault();
+        undoLastEdit();
+      }
+      return;
+    }
+
+    if (!selectedCell || filteredAndSortedIndices.length === 0) return;
+
+    const maxRow = filteredAndSortedIndices.length - 1;
+    const maxCol = parsed.headers.length - 1;
+    let nextVis = selectedCell.visIdx;
+    let nextCol = selectedCell.colIdx;
+
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      nextVis = Math.max(0, nextVis - 1);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      nextVis = Math.min(maxRow, nextVis + 1);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      nextCol = Math.max(0, nextCol - 1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      nextCol = Math.min(maxCol, nextCol + 1);
+    } else if (e.key === 'Enter' || e.key === 'F2') {
+      e.preventDefault();
+      startEditingAt(selectedCell.visIdx, selectedCell.colIdx);
+      return;
+    } else if (e.key === 'Escape') {
+      setSelectedCell(null);
+      return;
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
+      const dataIdx = filteredAndSortedIndices[selectedCell.visIdx];
+      if (dataIdx !== undefined) {
+        e.preventDefault();
+        copyText(getCellValue(dataIdx, selectedCell.colIdx), 'Copied cell');
+      }
+      return;
+    } else {
+      return;
+    }
+
+    setSelectedCell({ visIdx: nextVis, colIdx: nextCol });
+    rowVirtualizer.scrollToIndex(nextVis, { align: 'auto' });
+  };
+
+  // Live column stats for selected or sorted column
+  const activeStatCol =
+    selectedCell?.colIdx ?? (sort.col >= 0 ? sort.col : parsed.headers.length > 0 ? 0 : -1);
+
+  const columnStats = useMemo(() => {
+    if (activeStatCol < 0 || filteredAndSortedIndices.length === 0) return null;
+    const header = parsed.headers[activeStatCol] ?? '';
+    const isNum = parsed.numericCols[activeStatCol];
+    const limit = Math.min(filteredAndSortedIndices.length, 50_000);
+
+    let nonEmpty = 0;
+    if (isNum) {
+      let sum = 0;
+      let min = Infinity;
+      let max = -Infinity;
+      let numCount = 0;
+      for (let i = 0; i < limit; i += 1) {
+        const val = getCellValue(filteredAndSortedIndices[i], activeStatCol).trim();
+        if (!val) continue;
+        nonEmpty += 1;
+        if (isNumericValue(val)) {
+          const n = Number(val.replace(/,/g, ''));
+          if (Number.isFinite(n)) {
+            sum += n;
+            if (n < min) min = n;
+            if (n > max) max = n;
+            numCount += 1;
+          }
+        }
+      }
+      if (numCount > 0) {
+        const avg = sum / numCount;
+        const fmtVal = (v: number) =>
+          Number.isInteger(v)
+            ? formatNumber(v)
+            : v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+        return {
+          header,
+          summary: `Sum ${fmtVal(sum)} · Avg ${fmtVal(avg)} · Min ${fmtVal(min)} · Max ${fmtVal(max)}`,
+        };
+      }
+    }
+
+    const unique = new Set<string>();
+    for (let i = 0; i < limit; i += 1) {
+      const val = getCellValue(filteredAndSortedIndices[i], activeStatCol).trim();
+      if (!val) continue;
+      nonEmpty += 1;
+      if (unique.size < 10_000) unique.add(val);
+    }
+    return {
+      header,
+      summary: `${formatNumber(nonEmpty)} non-empty · ${formatNumber(unique.size)}${
+        unique.size >= 10_000 ? '+' : ''
+      } unique`,
+    };
+  }, [activeStatCol, filteredAndSortedIndices, parsed.headers, parsed.numericCols, getCellValue]);
 
   const totalTableWidth = useMemo(
     () => 56 + effectiveWidths.reduce((sum, w) => sum + w, 0),
@@ -172,11 +555,51 @@ export default function CsvViewer({
   );
 
   const selectedRow = selectedRowIdx !== null ? parsed.rows[selectedRowIdx] : null;
+  const selectedDataIdx =
+    selectedCell !== null ? filteredAndSortedIndices[selectedCell.visIdx] : undefined;
+  const selectedVal =
+    selectedCell !== null && selectedDataIdx !== undefined
+      ? getCellValue(selectedDataIdx, selectedCell.colIdx)
+      : '';
+
+  const editCount = edits.size;
 
   return (
     <div className="dv-csv-wrap">
       <div className="dv-toolbar">
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 200 }}>
+          {isXlsx && sheets.length > 1 && (
+            sheets.length <= 4 ? (
+              <div className="dv-segmented" role="tablist" aria-label="Excel worksheets">
+                {sheets.map((sheet, idx) => (
+                  <button
+                    key={`${sheet.name}-${idx}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSheetIdx === idx}
+                    className={`dv-segmented-btn ${activeSheetIdx === idx ? 'is-active' : ''}`}
+                    onClick={() => setActiveSheetIdx(idx)}
+                  >
+                    <span>{sheet.name}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <select
+                className="dv-select"
+                aria-label="Worksheet"
+                value={activeSheetIdx}
+                onChange={(e) => setActiveSheetIdx(Number(e.target.value))}
+              >
+                {sheets.map((sheet, idx) => (
+                  <option key={`${sheet.name}-${idx}`} value={idx}>
+                    {sheet.name}
+                  </option>
+                ))}
+              </select>
+            )
+          )}
+
           <div className="dv-search-box">
             <span className="dv-search-icon" aria-hidden="true">
               <Search size={13} />
@@ -189,6 +612,12 @@ export default function CsvViewer({
               aria-label="Search rows"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && query) {
+                  e.stopPropagation();
+                  setQuery('');
+                }
+              }}
             />
             {!query && <kbd className="dv-search-kbd">/</kbd>}
             <span className="dv-search-meta">
@@ -227,6 +656,21 @@ export default function CsvViewer({
             <Rows3 size={13} />
             <span>{compact ? 'Compact' : 'Comfy'}</span>
           </button>
+
+          {editCount > 0 && (
+            <span className="dv-edits-pill">
+              <span className="dv-edits-dot" aria-hidden="true" />
+              <span>{editCount} edited</span>
+              <button
+                type="button"
+                className="dv-edits-revert"
+                onClick={revertAllEdits}
+                title="Revert all edited cells"
+              >
+                Revert
+              </button>
+            </span>
+          )}
         </div>
 
         <div className="dv-toolbar-group">
@@ -236,16 +680,58 @@ export default function CsvViewer({
               : `${formatNumber(parsed.rows.length)} rows`}{' '}
             × {parsed.headers.length} cols · {parsed.delimiterLabel}
           </span>
-          <span className="dv-divider-v" aria-hidden="true" />
-          <FormatEncodingControls
-            kind={tab.kind}
-            encoding={tab.encoding}
-            detectedEncoding={decoded.encoding}
-            onChangeKind={(k) => onChangeKind(tab.id, k)}
-            onChangeEncoding={(enc) => onChangeEncoding(tab.id, enc)}
-          />
+
+          <div className="dv-menu" ref={menuRef}>
+            <button
+              type="button"
+              className="dv-btn"
+              aria-haspopup="menu"
+              aria-expanded={downloadOpen}
+              disabled={parsed.headers.length === 0}
+              onClick={() => setDownloadOpen((v) => !v)}
+            >
+              <Download size={13} />
+              <span>Export</span>
+              <ChevronDown size={12} />
+            </button>
+            {downloadOpen && (
+              <div className="dv-menu-pop" role="menu">
+                <button type="button" role="menuitem" onClick={() => exportVisible('csv')}>
+                  Download as CSV
+                </button>
+                <button type="button" role="menuitem" onClick={() => exportVisible('tsv')}>
+                  Download as TSV
+                </button>
+                <button type="button" role="menuitem" onClick={() => exportVisible('json')}>
+                  Download as JSON
+                </button>
+                <button type="button" role="menuitem" onClick={() => exportVisible('copy-tsv')}>
+                  Copy as TSV (Excel/Sheets)
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!isXlsx && (
+            <>
+              <span className="dv-divider-v" aria-hidden="true" />
+              <FormatEncodingControls
+                kind={tab.kind}
+                encoding={tab.encoding}
+                detectedEncoding={decoded.encoding}
+                onChangeKind={(k) => onChangeKind(tab.id, k)}
+                onChangeEncoding={(enc) => onChangeEncoding(tab.id, enc)}
+              />
+            </>
+          )}
         </div>
       </div>
+
+      {xlsxError && (
+        <div className="dv-banner-error">
+          <span>{xlsxError}</span>
+        </div>
+      )}
 
       {parsed.warnings.length > 0 && (
         <div className="dv-banner-warn">
@@ -253,12 +739,22 @@ export default function CsvViewer({
         </div>
       )}
 
-      {parsed.headers.length === 0 ? (
+      {xlsxLoading ? (
         <div className="dv-state-box">
-          <p>This file is empty.</p>
+          <div className="dv-spinner" />
+          <span>Parsing workbook…</span>
+        </div>
+      ) : parsed.headers.length === 0 ? (
+        <div className="dv-state-box">
+          <p>This sheet is empty.</p>
         </div>
       ) : (
-        <div className="dv-csv-scroll" ref={scrollRef}>
+        <div
+          className="dv-csv-scroll"
+          ref={scrollRef}
+          tabIndex={0}
+          onKeyDown={handleGridKeyDown}
+        >
           <div className="dv-csv-table-inner" style={{ width: totalTableWidth }}>
             <div className="dv-csv-header" role="row">
               <div className="dv-csv-rownum-head" title="Click any row number to inspect">
@@ -273,7 +769,7 @@ export default function CsvViewer({
                     className={`dv-csv-th ${isSorted ? 'is-sorted' : ''}`}
                     style={{ width: effectiveWidths[colIdx] }}
                     onClick={() => toggleSort(colIdx)}
-                    title={`${header} (click to sort, drag edge to resize)`}
+                    title={`${header} (click to sort, drag or double-click edge to fit)`}
                   >
                     <span className="dv-csv-th-label">{header}</span>
                     <span className="dv-csv-sort-icon" aria-hidden="true">
@@ -292,6 +788,10 @@ export default function CsvViewer({
                       onMouseDown={(e) => {
                         e.stopPropagation();
                         startResize(colIdx, e.clientX);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        autoFitColumn(colIdx);
                       }}
                       onClick={(e) => e.stopPropagation()}
                     />
@@ -314,7 +814,6 @@ export default function CsvViewer({
               >
                 {rowVirtualizer.getVirtualItems().map((vRow) => {
                   const dataIdx = filteredAndSortedIndices[vRow.index];
-                  const row = parsed.rows[dataIdx];
                   const isSelected = selectedRowIdx === dataIdx;
 
                   return (
@@ -339,30 +838,91 @@ export default function CsvViewer({
                       </button>
 
                       {parsed.headers.map((_, colIdx) => {
-                        const cellVal = row[colIdx] ?? '';
+                        const cellVal = getCellValue(dataIdx, colIdx);
                         const isNum = parsed.numericCols[colIdx] && isNumericValue(cellVal);
+                        const isCellSel =
+                          selectedCell?.visIdx === vRow.index && selectedCell.colIdx === colIdx;
+                        const isEditingThis =
+                          editingCell?.dataIdx === dataIdx && editingCell.colIdx === colIdx;
+                        const isEdited = edits.has(makeEditKey(dataIdx, colIdx));
+
                         return (
                           <div
                             key={colIdx}
                             role="cell"
-                            className={`dv-csv-cell ${isNum ? 'is-num' : ''}`}
+                            className={`dv-csv-cell ${isNum ? 'is-num' : ''} ${
+                              isCellSel ? 'is-cell-selected' : ''
+                            } ${isEdited ? 'is-edited' : ''} ${
+                              isEditingThis ? 'is-editing' : ''
+                            }`}
                             style={{ width: effectiveWidths[colIdx] }}
                             onClick={() => {
-                              if (cellVal) copyText(cellVal, 'Copied cell');
+                              setSelectedCell({ visIdx: vRow.index, colIdx });
+                              scrollRef.current?.focus();
                             }}
-                            title={cellVal ? `${cellVal}\n(Click to copy)` : 'Empty'}
+                            onDoubleClick={() => startEditingAt(vRow.index, colIdx)}
+                            title={
+                              cellVal
+                                ? `${cellVal}\n(Click to select · Double-click to edit)`
+                                : 'Empty (double-click to edit)'
+                            }
                           >
-                            <span className="dv-csv-cell-text">
-                              {cellVal ? (
-                                query ? (
-                                  highlightMatches(cellVal, query.trim())
+                            {isEditingThis && editingCell ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                className="dv-csv-edit-input"
+                                value={editingCell.draft}
+                                onChange={(e) =>
+                                  setEditingCell({ ...editingCell, draft: e.target.value })
+                                }
+                                onBlur={() => {
+                                  commitEdit(dataIdx, colIdx, editingCell.draft);
+                                  setEditingCell(null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    commitEdit(dataIdx, colIdx, editingCell.draft);
+                                    setEditingCell(null);
+                                    const nextVis = Math.min(
+                                      filteredAndSortedIndices.length - 1,
+                                      vRow.index + 1
+                                    );
+                                    setSelectedCell({ visIdx: nextVis, colIdx });
+                                    scrollRef.current?.focus();
+                                  } else if (e.key === 'Tab') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    commitEdit(dataIdx, colIdx, editingCell.draft);
+                                    setEditingCell(null);
+                                    const nextCol = e.shiftKey
+                                      ? Math.max(0, colIdx - 1)
+                                      : Math.min(parsed.headers.length - 1, colIdx + 1);
+                                    setSelectedCell({ visIdx: vRow.index, colIdx: nextCol });
+                                    scrollRef.current?.focus();
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setEditingCell(null);
+                                    scrollRef.current?.focus();
+                                  }
+                                }}
+                              />
+                            ) : (
+                              <span className="dv-csv-cell-text">
+                                {cellVal ? (
+                                  query ? (
+                                    highlightMatches(cellVal, query.trim())
+                                  ) : (
+                                    cellVal
+                                  )
                                 ) : (
-                                  cellVal
-                                )
-                              ) : (
-                                <span className="dv-csv-empty-cell">—</span>
-                              )}
-                            </span>
+                                  <span className="dv-csv-empty-cell">—</span>
+                                )}
+                              </span>
+                            )}
                           </div>
                         );
                       })}
@@ -373,6 +933,42 @@ export default function CsvViewer({
             )}
           </div>
         </div>
+      )}
+
+      {parsed.headers.length > 0 && !xlsxLoading && (
+        <footer className="dv-status-bar">
+          <div className="dv-status-left">
+            {selectedCell && selectedDataIdx !== undefined ? (
+              <>
+                <span>
+                  R{selectedDataIdx + 1} · {parsed.headers[selectedCell.colIdx]}
+                </span>
+                <span className="dv-status-val" title={selectedVal}>
+                  {selectedVal || '(empty)'}
+                </span>
+                {selectedVal && (
+                  <button
+                    type="button"
+                    className="dv-json-mini-btn"
+                    onClick={() => copyText(selectedVal, 'Copied cell')}
+                  >
+                    <Copy size={10} /> Copy
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="dv-status-muted">
+                Click cell to select · Double-click to edit · Drag column edge to resize
+              </span>
+            )}
+          </div>
+          {columnStats && (
+            <div className="dv-status-right">
+              <span className="dv-status-muted">{columnStats.header}:</span>
+              <span>{columnStats.summary}</span>
+            </div>
+          )}
+        </footer>
       )}
 
       {selectedRow && selectedRowIdx !== null && (
@@ -386,18 +982,38 @@ export default function CsvViewer({
           <div className="dv-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="dv-drawer-head">
               <h3 className="dv-drawer-title">Row {selectedRowIdx + 1}</h3>
-              <button
-                type="button"
-                className="dv-btn dv-btn--icon dv-btn--ghost"
-                aria-label="Close drawer"
-                onClick={() => setSelectedRowIdx(null)}
-              >
-                <X size={15} />
-              </button>
+              <div className="dv-drawer-actions">
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--icon dv-btn--ghost"
+                  aria-label="Previous row"
+                  title="Previous row (↑)"
+                  onClick={() => stepDrawerRow(-1)}
+                >
+                  <ArrowUp size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--icon dv-btn--ghost"
+                  aria-label="Next row"
+                  title="Next row (↓)"
+                  onClick={() => stepDrawerRow(1)}
+                >
+                  <ArrowDown size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--icon dv-btn--ghost"
+                  aria-label="Close drawer"
+                  onClick={() => setSelectedRowIdx(null)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
             </div>
             <div className="dv-drawer-body">
               {parsed.headers.map((header, idx) => {
-                const val = selectedRow[idx] ?? '';
+                const val = getCellValue(selectedRowIdx, idx);
                 return (
                   <div key={idx} className="dv-drawer-field">
                     <div className="dv-drawer-key">

@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Braces,
   Copy,
+  Download,
   Search,
   WrapText,
   X,
@@ -11,12 +12,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
+import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { decodeBuffer } from '../utils/encoding';
 import { formatNumber } from '../utils/formatBytes';
 import { escapeRegExp, highlightMatches } from '../utils/highlightText';
 import { type LogLevel, parseLogText } from '../utils/logParser';
 
 const LEVEL_ORDER: LogLevel[] = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE', 'OTHER'];
+
+type SearchMode = 'filter' | 'find';
 
 export default function LogViewer({
   tab,
@@ -26,6 +30,7 @@ export default function LogViewer({
   searchInputRef,
 }: ViewerProps) {
   const [query, setQuery] = useState('');
+  const [searchMode, setSearchMode] = useState<SearchMode>('filter');
   const [useRegex, setUseRegex] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wrapLines, setWrapLines] = useState(true);
@@ -34,6 +39,7 @@ export default function LogViewer({
   );
   const [expandedJsonRows, setExpandedJsonRows] = useState<Set<number>>(() => new Set());
   const [focusedFilteredIdx, setFocusedFilteredIdx] = useState<number | null>(null);
+  const [activeFindIdx, setActiveFindIdx] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -47,6 +53,7 @@ export default function LogViewer({
   useEffect(() => {
     setExpandedJsonRows(new Set());
     setFocusedFilteredIdx(null);
+    setActiveFindIdx(0);
   }, [tab.id]);
 
   const regexCheck = useMemo(() => {
@@ -64,19 +71,38 @@ export default function LogViewer({
     }
   }, [query, useRegex, caseSensitive]);
 
+  const entryMatchesQuery = useMemo(() => {
+    const q = query.trim();
+    return (raw: string) => {
+      if (!q) return false;
+      if (regexCheck.regex) return regexCheck.regex.test(raw);
+      return caseSensitive ? raw.includes(q) : raw.toLowerCase().includes(q.toLowerCase());
+    };
+  }, [query, regexCheck.regex, caseSensitive]);
+
   const filteredEntries = useMemo(() => {
     const q = query.trim();
     return parsed.entries.filter((entry) => {
       if (!enabledLevels.has(entry.level)) return false;
-      if (!q) return true;
-      if (regexCheck.regex) {
-        return regexCheck.regex.test(entry.raw);
-      }
-      return caseSensitive
-        ? entry.raw.includes(q)
-        : entry.raw.toLowerCase().includes(q.toLowerCase());
+      if (!q || searchMode === 'find') return true;
+      return entryMatchesQuery(entry.raw);
     });
-  }, [parsed.entries, enabledLevels, query, regexCheck.regex, caseSensitive]);
+  }, [parsed.entries, enabledLevels, query, searchMode, entryMatchesQuery]);
+
+  const findMatchPositions = useMemo(() => {
+    const q = query.trim();
+    if (!q || searchMode !== 'find') return [];
+    const pos: number[] = [];
+    for (let i = 0; i < filteredEntries.length; i += 1) {
+      if (entryMatchesQuery(filteredEntries[i].raw)) {
+        pos.push(i);
+      }
+    }
+    return pos;
+  }, [query, searchMode, filteredEntries, entryMatchesQuery]);
+
+  const safeFindIdx =
+    findMatchPositions.length > 0 ? Math.min(activeFindIdx, findMatchPositions.length - 1) : 0;
 
   const visibleErrorPositions = useMemo(() => {
     const pos: number[] = [];
@@ -96,7 +122,26 @@ export default function LogViewer({
     overscan: 16,
   });
 
-  const toggleLevel = (lvl: LogLevel) => {
+  useEffect(() => {
+    if (searchMode !== 'find' || findMatchPositions.length === 0) return;
+    const target = findMatchPositions[safeFindIdx];
+    if (target !== undefined) {
+      setFocusedFilteredIdx(target);
+      rowVirtualizer.scrollToIndex(target, { align: 'center' });
+    }
+  }, [searchMode, safeFindIdx, findMatchPositions, rowVirtualizer]);
+
+  const handleLevelClick = (lvl: LogLevel, soloRequested: boolean) => {
+    if (soloRequested) {
+      setEnabledLevels((prev) => {
+        if (prev.size === 1 && prev.has(lvl)) {
+          return new Set(LEVEL_ORDER);
+        }
+        return new Set([lvl]);
+      });
+      return;
+    }
+
     setEnabledLevels((prev) => {
       const next = new Set(prev);
       if (next.has(lvl)) {
@@ -118,6 +163,13 @@ export default function LogViewer({
       }
       return next;
     });
+  };
+
+  const stepFindMatch = (delta: 1 | -1) => {
+    if (findMatchPositions.length === 0) return;
+    setActiveFindIdx(
+      (prev) => (prev + delta + findMatchPositions.length) % findMatchPositions.length
+    );
   };
 
   const jumpError = (direction: 'prev' | 'next') => {
@@ -146,10 +198,20 @@ export default function LogViewer({
 
   const copyFiltered = () => {
     const content = filteredEntries.map((e) => e.raw).join('\n');
-    navigator.clipboard.writeText(content).then(
-      () => onNotify(`Copied ${formatNumber(filteredEntries.length)} lines`),
-      () => onNotify('Failed to copy — check clipboard permissions')
+    void copyToClipboard(content).then((ok) =>
+      onNotify(
+        ok
+          ? `Copied ${formatNumber(filteredEntries.length)} lines`
+          : 'Failed to copy — check clipboard permissions'
+      )
     );
+  };
+
+  const downloadFiltered = () => {
+    const content = filteredEntries.map((e) => e.raw).join('\n');
+    const filename = `${stripExtension(tab.name)}-filtered.log`;
+    downloadBlob(content, filename, 'text/plain;charset=utf-8');
+    onNotify(`Downloaded ${formatNumber(filteredEntries.length)} lines`);
   };
 
   const visibleLevels = LEVEL_ORDER.filter(
@@ -168,7 +230,9 @@ export default function LogViewer({
                   key={lvl}
                   type="button"
                   className={`dv-level-chip dv-level-chip--${lvl} ${isOn ? 'is-on' : ''}`}
-                  onClick={() => toggleLevel(lvl)}
+                  title="Click to toggle · Double-click or Alt+click to solo"
+                  onClick={(e) => handleLevelClick(lvl, e.altKey)}
+                  onDoubleClick={() => handleLevelClick(lvl, true)}
                 >
                   <span>{lvl}</span>
                   <span className="dv-level-count">{parsed.counts[lvl]}</span>
@@ -177,7 +241,33 @@ export default function LogViewer({
             })}
           </div>
 
-          <div className="dv-toolbar-group" style={{ gap: 6, flex: 1, minWidth: 210, flexWrap: 'nowrap' }}>
+          <div
+            className="dv-toolbar-group"
+            style={{ gap: 6, flex: 1, minWidth: 220, flexWrap: 'nowrap' }}
+          >
+            <div className="dv-segmented" role="tablist" aria-label="Search mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={searchMode === 'filter'}
+                className={`dv-segmented-btn ${searchMode === 'filter' ? 'is-active' : ''}`}
+                onClick={() => setSearchMode('filter')}
+                title="Hide non-matching lines"
+              >
+                Filter
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={searchMode === 'find'}
+                className={`dv-segmented-btn ${searchMode === 'find' ? 'is-active' : ''}`}
+                onClick={() => setSearchMode('find')}
+                title="Highlight matches inside full context"
+              >
+                Find
+              </button>
+            </div>
+
             <div className="dv-search-box" style={{ minWidth: 130, maxWidth: 240 }}>
               <span className="dv-search-icon" aria-hidden="true">
                 <Search size={13} />
@@ -186,25 +276,77 @@ export default function LogViewer({
                 ref={searchInputRef}
                 type="text"
                 className="dv-search-input"
-                placeholder={useRegex ? 'Filter with regex…' : 'Filter logs…'}
-                aria-label="Filter logs"
+                placeholder={
+                  useRegex
+                    ? searchMode === 'find'
+                      ? 'Find regex…'
+                      : 'Filter regex…'
+                    : searchMode === 'find'
+                    ? 'Find in logs…'
+                    : 'Filter logs…'
+                }
+                aria-label="Search logs"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setActiveFindIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchMode === 'find') {
+                    e.preventDefault();
+                    stepFindMatch(e.shiftKey ? -1 : 1);
+                  } else if (e.key === 'Escape' && query) {
+                    e.stopPropagation();
+                    setQuery('');
+                  }
+                }}
               />
               {!query && <kbd className="dv-search-kbd">/</kbd>}
               <span className="dv-search-meta">
                 {query && (
-                  <button
-                    type="button"
-                    className="dv-search-clear"
-                    aria-label="Clear search"
-                    onClick={() => setQuery('')}
-                  >
-                    <X size={12} />
-                  </button>
+                  <>
+                    {searchMode === 'find' && (
+                      <span>
+                        {findMatchPositions.length > 0
+                          ? `${safeFindIdx + 1}/${formatNumber(findMatchPositions.length)}`
+                          : '0'}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="dv-search-clear"
+                      aria-label="Clear search"
+                      onClick={() => setQuery('')}
+                    >
+                      <X size={12} />
+                    </button>
+                  </>
                 )}
               </span>
             </div>
+
+            {searchMode === 'find' && query && findMatchPositions.length > 0 && (
+              <div className="dv-toolbar-group" style={{ gap: 4 }}>
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--icon"
+                  title="Previous match (Shift+Enter)"
+                  aria-label="Previous match"
+                  onClick={() => stepFindMatch(-1)}
+                >
+                  <ArrowUp size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--icon"
+                  title="Next match (Enter)"
+                  aria-label="Next match"
+                  onClick={() => stepFindMatch(1)}
+                >
+                  <ArrowDown size={13} />
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -268,6 +410,17 @@ export default function LogViewer({
           >
             <Copy size={13} />
             <span>Copy</span>
+          </button>
+
+          <button
+            type="button"
+            className="dv-btn"
+            onClick={downloadFiltered}
+            disabled={filteredEntries.length === 0}
+            title="Download filtered log"
+            aria-label="Download filtered log"
+          >
+            <Download size={13} />
           </button>
 
           <span className="dv-stat-pill">

@@ -1,0 +1,140 @@
+import type { OpenFileTab } from '../types';
+
+const DB_NAME = 'fvo-db';
+const STORE_NAME = 'session';
+const SESSION_KEY = 'workspace-v1';
+
+const MAX_SINGLE_TAB_BYTES = 15 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 30 * 1024 * 1024;
+
+export interface PersistedSession {
+  tabs: OpenFileTab[];
+  activeTabId: string | null;
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+  });
+}
+
+export async function loadPersistedSession(): Promise<PersistedSession | null> {
+  try {
+    const db = await openDb();
+    return await new Promise<PersistedSession | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(SESSION_KEY);
+      req.onsuccess = () => {
+        const val = req.result as PersistedSession | undefined;
+        db.close();
+        if (!val || !Array.isArray(val.tabs)) {
+          resolve(null);
+          return;
+        }
+        const validTabs = val.tabs.filter(
+          (t) => t && typeof t.id === 'string' && t.buffer instanceof ArrayBuffer
+        );
+        resolve({
+          tabs: validTabs,
+          activeTabId:
+            val.activeTabId && validTabs.some((t) => t.id === val.activeTabId)
+              ? val.activeTabId
+              : validTabs[0]?.id ?? null,
+        });
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+let saveTimer: number | null = null;
+
+export function savePersistedSession(tabs: OpenFileTab[], activeTabId: string | null): void {
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+  }
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null;
+    void writeSessionNow(tabs, activeTabId);
+  }, 250);
+}
+
+async function writeSessionNow(tabs: OpenFileTab[], activeTabId: string | null): Promise<void> {
+  try {
+    const persistable: OpenFileTab[] = [];
+    let totalBytes = 0;
+
+    for (const tab of tabs) {
+      if (tab.buffer.byteLength > MAX_SINGLE_TAB_BYTES) continue;
+      if (totalBytes + tab.buffer.byteLength > MAX_TOTAL_BYTES) continue;
+      persistable.push(tab);
+      totalBytes += tab.buffer.byteLength;
+    }
+
+    const payload: PersistedSession = {
+      tabs: persistable,
+      activeTabId:
+        activeTabId && persistable.some((t) => t.id === activeTabId)
+          ? activeTabId
+          : persistable[0]?.id ?? null,
+    };
+
+    const db = await openDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(payload, SESSION_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {
+    // Ignore storage quota or private-mode IndexedDB errors
+  }
+}
+
+export async function clearPersistedSession(): Promise<void> {
+  try {
+    if (saveTimer !== null) {
+      window.clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    const db = await openDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(SESSION_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {
+    // Ignore errors
+  }
+}

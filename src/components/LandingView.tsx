@@ -5,12 +5,14 @@ import { SAMPLE_SPECS } from '../utils/samples';
 interface LandingViewProps {
   onOpenPicker: () => void;
   onLoadSample: (sampleId: string) => void;
+  onOpenUrlPrompt: () => void;
   loadingSampleId: string | null;
 }
 
 export function LandingView({
   onOpenPicker,
   onLoadSample,
+  onOpenUrlPrompt,
   loadingSampleId,
 }: LandingViewProps) {
   return (
@@ -19,7 +21,7 @@ export function LandingView({
         <div className="dv-intro">
           <h1 className="dv-hero-title">File Viewer Online</h1>
           <p className="dv-hero-tagline">
-            View CSV, JSON, LOG, Word and Markdown in your browser. Nothing is uploaded.
+            View CSV, Excel, JSON, LOG, Word, Markdown, Code &amp; ZIP in your browser. Nothing is uploaded.
           </p>
         </div>
 
@@ -41,7 +43,7 @@ export function LandingView({
           </div>
           <p className="dv-dropzone-heading">Drop your file here</p>
           <p className="dv-dropzone-sub">
-            CSV, TSV, JSON, LOG, DOCX, MD
+            CSV, XLSX, JSON, LOG, DOCX, MD, Code &amp; ZIP
             <br />
             Parsed locally — never leaves your device.
           </p>
@@ -64,6 +66,10 @@ export function LandingView({
               </button>
             </Fragment>
           ))}
+          <span aria-hidden="true">·</span>
+          <button type="button" className="dv-sample-link" onClick={onOpenUrlPrompt}>
+            URL…
+          </button>
         </div>
 
         <a className="dv-scroll-cue" href="#how-it-works">
@@ -75,44 +81,48 @@ export function LandingView({
         <h2>How it works</h2>
         <ol>
           <li>
-            <strong>Pick or drop a file.</strong> Drop one or more files anywhere on the page,
-            click <strong>Browse files</strong>, or press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> +{' '}
-            <kbd>V</kbd> to open text from the clipboard.
+            <strong>Pick, drop, or paste.</strong> Drop files anywhere, click{' '}
+            <strong>Browse files</strong>, press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>V</kbd> for
+            clipboard content, or press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> for commands
+            and remote URLs.
           </li>
           <li>
-            <strong>Parsed locally in memory.</strong> Your file is read directly by this browser
-            tab with automatic format and encoding detection. No upload request is ever sent.
+            <strong>Parsed locally in memory.</strong> Your browser reads and formats every byte on
+            your device with automatic encoding and format detection. Open tabs restore instantly
+            across refreshes via local IndexedDB.
           </li>
           <li>
-            <strong>Inspect cleanly.</strong> Virtualized tables and logs stay responsive on large
-            files, with instant search (<kbd>/</kbd>), sorting, outline navigation, and theme
-            switching.
+            <strong>Inspect, search, and export.</strong> Virtualized tables, logs, and trees stay
+            fast on large files, with inline cell editing, column statistics, and clean exports.
           </li>
         </ol>
 
         <h2>Supported formats</h2>
         <ul>
           <li>
-            <strong>CSV, TSV &amp; TAB.</strong> Auto-detects commas, tabs, semicolons, pipes, and
-            UTF-8 / UTF-16 / GB18030 / Windows-1252 encodings. Includes column sorting, resizing,
-            full-table search, and a row detail drawer.
+            <strong>CSV, TSV &amp; Excel (.xlsx).</strong> Multi-sheet workbooks, auto-detected
+            delimiters &amp; encodings, sorting, double-click auto-fit columns, inline cell editing
+            with undo, live column stats, and filtered CSV/TSV/JSON export.
           </li>
           <li>
-            <strong>JSON &amp; JSONL.</strong> Collapsible structure tree and formatted raw view,
-            search with auto-expanded matches, and one-click JSONPath or value copy.
+            <strong>JSON &amp; JSONL.</strong> Virtualized collapsible tree, instant{' '}
+            <strong>Table</strong> mode for object arrays, search match jumping, JSONPath footer,
+            and CSV/JSON export.
           </li>
           <li>
-            <strong>LOG &amp; TXT.</strong> Level filtering, stack trace grouping, regex search,
-            quick jump to previous/next <code>ERROR</code>, and expandable inline JSON payloads.
+            <strong>LOG &amp; TXT.</strong> Level filtering (double-click to solo), grouped stack
+            traces, Filter or Find-in-context search with regex, jump to <code>ERROR</code>, and
+            inline JSON drawers.
           </li>
           <li>
-            <strong>Word (.docx / .doc).</strong> Switch between a clean Reader view with a table
-            of contents and an Original page layout view. Legacy <code>.doc</code> files use
-            best-effort text extraction.
+            <strong>Word (.docx / .doc) &amp; Markdown (.md).</strong> Reader &amp; Original page
+            modes, sticky outline, KaTeX math, live in-document <kbd>/</kbd> search, HTML export,
+            and print/PDF layout.
           </li>
           <li>
-            <strong>Markdown (.md).</strong> GitHub Flavored Markdown, frontmatter summary,
-            syntax-highlighted code blocks, KaTeX math, and a sticky outline.
+            <strong>Code, Config &amp; ZIP.</strong> Syntax-highlighted YAML, TOML, SQL, Python,
+            TypeScript, XML, and plain text, plus an interactive ZIP explorer to inspect or open
+            archived files directly in tabs.
           </li>
         </ul>
 
@@ -120,19 +130,14 @@ export function LandingView({
 
         <h3>Is my file uploaded anywhere?</h3>
         <p>
-          No. Everything is decoded and rendered locally by JavaScript running in this browser tab.
-          Closing the tab clears all file data from memory.
-        </p>
-
-        <h3>Can I open multiple files at once?</h3>
-        <p>
-          Yes. Drag or select multiple files to open each in its own tab at the top of the screen.
+          No. Every parser runs in your browser tab. Closing your tabs clears the local session
+          cache.
         </p>
 
         <h3>Does it work offline?</h3>
         <p>
           Yes. Install the app from your browser&apos;s address bar or menu to cache the viewer for
-          offline use.
+          offline use and open supported files straight from Finder or Explorer.
         </p>
       </article>
     </main>

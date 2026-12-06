@@ -9,6 +9,7 @@ export interface SampleSpec {
 
 export const SAMPLE_SPECS: SampleSpec[] = [
   { id: 'csv', name: 'sales.csv', kind: 'csv', subtitle: '120 rows' },
+  { id: 'xlsx', name: 'budget.xlsx', kind: 'xlsx', subtitle: '2 sheets' },
   { id: 'json', name: 'config.json', kind: 'json', subtitle: 'Nested config' },
   { id: 'log', name: 'gateway.log', kind: 'log', subtitle: 'Levels & traces' },
   { id: 'md', name: 'guide.md', kind: 'markdown', subtitle: 'GFM & math' },
@@ -295,12 +296,228 @@ async function buildDocxArrayBuffer(): Promise<ArrayBuffer> {
   return zip.generateAsync({ type: 'arraybuffer' });
 }
 
+async function buildXlsxArrayBuffer(): Promise<ArrayBuffer> {
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+
+  const strings = [
+    'Department',
+    'Category',
+    'Budget ($)',
+    'Actual ($)',
+    'Variance ($)',
+    'Target Date',
+    'Status',
+    'Engineering',
+    'Cloud Infrastructure',
+    'On Track',
+    'Product Design',
+    'Research & Testing',
+    'Marketing',
+    'Demand Generation',
+    'Under Budget',
+    'Operations',
+    'Security & Compliance',
+    'Over Budget',
+    'Support',
+    'Tooling & Licenses',
+    'Region',
+    'Q1 ($)',
+    'Q2 ($)',
+    'Q3 ($)',
+    'Q4 ($)',
+    'North America',
+    'Europe',
+    'Asia Pacific',
+    'Latin America',
+  ];
+
+  const sIdx = (str: string) => strings.indexOf(str);
+
+  zip.file(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`
+  );
+
+  zip.file(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`
+  );
+
+  zip.file(
+    'xl/_rels/workbook.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`
+  );
+
+  zip.file(
+    'xl/workbook.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Q4 Summary" sheetId="1" r:id="rId1"/>
+    <sheet name="Regional Spend" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>`
+  );
+
+  zip.file(
+    'xl/styles.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+    <xf numFmtId="14" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>`
+  );
+
+  const siXml = strings
+    .map((s) => `<si><t>${s.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</t></si>`)
+    .join('');
+  zip.file(
+    'xl/sharedStrings.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${strings.length}" uniqueCount="${strings.length}">${siXml}</sst>`
+  );
+
+  zip.file(
+    'xl/worksheets/sheet1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>${sIdx('Department')}</v></c>
+      <c r="B1" t="s"><v>${sIdx('Category')}</v></c>
+      <c r="C1" t="s"><v>${sIdx('Budget ($)')}</v></c>
+      <c r="D1" t="s"><v>${sIdx('Actual ($)')}</v></c>
+      <c r="E1" t="s"><v>${sIdx('Variance ($)')}</v></c>
+      <c r="F1" t="s"><v>${sIdx('Target Date')}</v></c>
+      <c r="G1" t="s"><v>${sIdx('Status')}</v></c>
+    </row>
+    <row r="2">
+      <c r="A2" t="s"><v>${sIdx('Engineering')}</v></c>
+      <c r="B2" t="s"><v>${sIdx('Cloud Infrastructure')}</v></c>
+      <c r="C2"><v>84000</v></c>
+      <c r="D2"><v>81250</v></c>
+      <c r="E2"><v>2750</v></c>
+      <c r="F2" s="1"><v>46356</v></c>
+      <c r="G2" t="s"><v>${sIdx('On Track')}</v></c>
+    </row>
+    <row r="3">
+      <c r="A3" t="s"><v>${sIdx('Product Design')}</v></c>
+      <c r="B3" t="s"><v>${sIdx('Research & Testing')}</v></c>
+      <c r="C3"><v>32000</v></c>
+      <c r="D3"><v>29400</v></c>
+      <c r="E3"><v>2600</v></c>
+      <c r="F3" s="1"><v>46360</v></c>
+      <c r="G3" t="s"><v>${sIdx('Under Budget')}</v></c>
+    </row>
+    <row r="4">
+      <c r="A4" t="s"><v>${sIdx('Marketing')}</v></c>
+      <c r="B4" t="s"><v>${sIdx('Demand Generation')}</v></c>
+      <c r="C4"><v>58000</v></c>
+      <c r="D4"><v>60900</v></c>
+      <c r="E4"><v>-2900</v></c>
+      <c r="F4" s="1"><v>46371</v></c>
+      <c r="G4" t="s"><v>${sIdx('Over Budget')}</v></c>
+    </row>
+    <row r="5">
+      <c r="A5" t="s"><v>${sIdx('Operations')}</v></c>
+      <c r="B5" t="s"><v>${sIdx('Security & Compliance')}</v></c>
+      <c r="C5"><v>45000</v></c>
+      <c r="D5"><v>44100</v></c>
+      <c r="E5"><v>900</v></c>
+      <c r="F5" s="1"><v>46375</v></c>
+      <c r="G5" t="s"><v>${sIdx('On Track')}</v></c>
+    </row>
+    <row r="6">
+      <c r="A6" t="s"><v>${sIdx('Support')}</v></c>
+      <c r="B6" t="s"><v>${sIdx('Tooling & Licenses')}</v></c>
+      <c r="C6"><v>26500</v></c>
+      <c r="D6"><v>24850</v></c>
+      <c r="E6"><v>1650</v></c>
+      <c r="F6" s="1"><v>46380</v></c>
+      <c r="G6" t="s"><v>${sIdx('Under Budget')}</v></c>
+    </row>
+  </sheetData>
+</worksheet>`
+  );
+
+  zip.file(
+    'xl/worksheets/sheet2.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>${sIdx('Region')}</v></c>
+      <c r="B1" t="s"><v>${sIdx('Q1 ($)')}</v></c>
+      <c r="C1" t="s"><v>${sIdx('Q2 ($)')}</v></c>
+      <c r="D1" t="s"><v>${sIdx('Q3 ($)')}</v></c>
+      <c r="E1" t="s"><v>${sIdx('Q4 ($)')}</v></c>
+    </row>
+    <row r="2">
+      <c r="A2" t="s"><v>${sIdx('North America')}</v></c>
+      <c r="B2"><v>112400</v></c>
+      <c r="C2"><v>118900</v></c>
+      <c r="D2"><v>124500</v></c>
+      <c r="E2"><v>131200</v></c>
+    </row>
+    <row r="3">
+      <c r="A3" t="s"><v>${sIdx('Europe')}</v></c>
+      <c r="B3"><v>78200</v></c>
+      <c r="C3"><v>81500</v></c>
+      <c r="D3"><v>84900</v></c>
+      <c r="E3"><v>89400</v></c>
+    </row>
+    <row r="4">
+      <c r="A4" t="s"><v>${sIdx('Asia Pacific')}</v></c>
+      <c r="B4"><v>64300</v></c>
+      <c r="C4"><v>69800</v></c>
+      <c r="D4"><v>74200</v></c>
+      <c r="E4"><v>79100</v></c>
+    </row>
+    <row r="5">
+      <c r="A5" t="s"><v>${sIdx('Latin America')}</v></c>
+      <c r="B5"><v>24800</v></c>
+      <c r="C5"><v>26400</v></c>
+      <c r="D5"><v>28900</v></c>
+      <c r="E5"><v>31500</v></c>
+    </row>
+  </sheetData>
+</worksheet>`
+  );
+
+  return zip.generateAsync({ type: 'arraybuffer' });
+}
+
 export async function buildSampleFile(id: string): Promise<{ name: string; buffer: ArrayBuffer }> {
   const encoder = new TextEncoder();
   switch (id) {
     case 'csv': {
       const bytes = encoder.encode(buildCsvSample());
       return { name: 'sales.csv', buffer: bytes.buffer };
+    }
+    case 'xlsx': {
+      const buffer = await buildXlsxArrayBuffer();
+      return { name: 'budget.xlsx', buffer };
     }
     case 'json': {
       const bytes = encoder.encode(buildJsonSample());

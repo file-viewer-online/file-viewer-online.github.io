@@ -1,18 +1,34 @@
 import { renderAsync } from 'docx-preview';
-import { BookOpen, Copy, FileText, List } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  Copy,
+  FileText,
+  List,
+  Printer,
+  Search,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TocSidebar } from '../components/TocSidebar';
 import type { TocHeading, ViewerProps } from '../types';
+import { copyToClipboard } from '../utils/clipboard';
 import { extractLegacyDocText, parseDocxToReader } from '../utils/docParser';
-import { formatBytes } from '../utils/formatBytes';
+import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/domSearch';
+import { formatBytes, formatNumber } from '../utils/formatBytes';
 
 type DocMode = 'reader' | 'original';
 
-export default function DocViewer({ tab, onNotify }: ViewerProps) {
+export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps) {
   const [mode, setMode] = useState<DocMode>('reader');
   const [showToc, setShowToc] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > 900 : true
   );
+  const [query, setQuery] = useState('');
+  const [matchCount, setMatchCount] = useState(0);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+
   const [readerLoading, setReaderLoading] = useState(false);
   const [originalLoading, setOriginalLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -21,7 +37,9 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const readerProseRef = useRef<HTMLElement>(null);
   const originalContainerRef = useRef<HTMLDivElement>(null);
+  const marksRef = useRef<HTMLElement[]>([]);
 
   const isLegacyDoc = tab.kind === 'doc';
 
@@ -105,6 +123,51 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
     };
   }, [tab.id, tab.buffer, isLegacyDoc, mode]);
 
+  const isLoading = mode === 'reader' ? readerLoading : originalLoading;
+
+  // Apply in-document DOM search highlights
+  useEffect(() => {
+    const targetEl =
+      isLegacyDoc || mode === 'reader'
+        ? readerProseRef.current
+        : originalContainerRef.current;
+
+    if (!targetEl || isLoading) {
+      marksRef.current = [];
+      setMatchCount(0);
+      return;
+    }
+
+    const q = query.trim();
+    if (!q) {
+      clearDomHighlights(targetEl);
+      marksRef.current = [];
+      setMatchCount(0);
+      return;
+    }
+
+    const marks = applyDomHighlights(targetEl, q);
+    marksRef.current = marks;
+    setMatchCount(marks.length);
+    if (marks.length > 0) {
+      focusDomMatch(marks, 0);
+    }
+  }, [query, mode, readerHtml, isLoading, isLegacyDoc]);
+
+  useEffect(() => {
+    if (marksRef.current.length > 0) {
+      const idx = Math.min(activeMatchIdx, marksRef.current.length - 1);
+      focusDomMatch(marksRef.current, idx);
+    }
+  }, [activeMatchIdx]);
+
+  const stepMatch = (delta: 1 | -1) => {
+    if (matchCount === 0) return;
+    const nextIdx = (activeMatchIdx + delta + matchCount) % matchCount;
+    setActiveMatchIdx(nextIdx);
+    focusDomMatch(marksRef.current, nextIdx);
+  };
+
   const handleSelectHeading = (id: string) => {
     setActiveHeadingId(id);
     if (window.innerWidth <= 900) {
@@ -121,20 +184,17 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
       ? legacyParagraphs.join('\n\n')
       : mode === 'original'
       ? originalContainerRef.current?.textContent ?? ''
-      : scrollRef.current?.querySelector('.dv-prose')?.textContent ?? '';
+      : readerProseRef.current?.textContent ?? '';
     if (!text.trim()) return;
-    navigator.clipboard.writeText(text.trim()).then(
-      () => onNotify('Copied plain text'),
-      () => onNotify('Failed to copy — check clipboard permissions')
+    void copyToClipboard(text.trim()).then((ok) =>
+      onNotify(ok ? 'Copied plain text' : 'Failed to copy — check clipboard permissions')
     );
   };
-
-  const isLoading = mode === 'reader' ? readerLoading : originalLoading;
 
   return (
     <div className="dv-doc-wrap">
       <div className="dv-toolbar">
-        <div className="dv-toolbar-group">
+        <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 200 }}>
           {!isLegacyDoc ? (
             <div className="dv-segmented" role="tablist" aria-label="Word view">
               <button
@@ -172,6 +232,76 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
               <span>Contents ({headings.length})</span>
             </button>
           )}
+
+          <div className="dv-search-box">
+            <span className="dv-search-icon" aria-hidden="true">
+              <Search size={13} />
+            </span>
+            <input
+              ref={searchInputRef}
+              type="text"
+              className="dv-search-input"
+              placeholder="Search document…"
+              aria-label="Search document"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveMatchIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  stepMatch(e.shiftKey ? -1 : 1);
+                } else if (e.key === 'Escape' && query) {
+                  e.stopPropagation();
+                  setQuery('');
+                }
+              }}
+            />
+            {!query && <kbd className="dv-search-kbd">/</kbd>}
+            <span className="dv-search-meta">
+              {query && (
+                <>
+                  <span>
+                    {matchCount > 0
+                      ? `${Math.min(activeMatchIdx, matchCount - 1) + 1}/${formatNumber(matchCount)}`
+                      : '0'}
+                  </span>
+                  <button
+                    type="button"
+                    className="dv-search-clear"
+                    aria-label="Clear search"
+                    onClick={() => setQuery('')}
+                  >
+                    <X size={12} />
+                  </button>
+                </>
+              )}
+            </span>
+          </div>
+
+          {query && matchCount > 0 && (
+            <div className="dv-toolbar-group" style={{ gap: 4 }}>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                title="Previous match (Shift+Enter)"
+                aria-label="Previous match"
+                onClick={() => stepMatch(-1)}
+              >
+                <ArrowUp size={13} />
+              </button>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                title="Next match (Enter)"
+                aria-label="Next match"
+                onClick={() => stepMatch(1)}
+              >
+                <ArrowDown size={13} />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="dv-toolbar-group">
@@ -179,6 +309,15 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
           <button type="button" className="dv-btn" onClick={copyPlainText}>
             <Copy size={13} />
             <span>Copy text</span>
+          </button>
+          <button
+            type="button"
+            className="dv-btn"
+            onClick={() => window.print()}
+            title="Print or save as PDF"
+            aria-label="Print document"
+          >
+            <Printer size={13} />
           </button>
         </div>
       </div>
@@ -215,7 +354,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
           )}
 
           {isLegacyDoc ? (
-            <article className="dv-paper dv-prose">
+            <article className="dv-paper dv-prose" ref={readerProseRef}>
               {legacyParagraphs.length === 0 ? (
                 <p>No readable text could be extracted from this .doc file. Try converting it to .docx.</p>
               ) : (
@@ -226,6 +365,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
             !readerLoading &&
             !error && (
               <article
+                ref={readerProseRef}
                 className="dv-paper dv-prose"
                 dangerouslySetInnerHTML={{
                   __html: readerHtml || '<p>Document is empty.</p>',

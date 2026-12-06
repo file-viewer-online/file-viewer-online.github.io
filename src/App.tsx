@@ -8,19 +8,28 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { CommandPalette } from './components/CommandPalette';
 import { DropOverlay } from './components/DropOverlay';
 import { LandingView } from './components/LandingView';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import type { EncodingChoice, FileKind, OpenFileTab, ThemeMode, ViewerProps } from './types';
 import { detectFileKind, sniffTextKind } from './utils/fileDetect';
 import { buildSampleFile } from './utils/samples';
+import {
+  clearPersistedSession,
+  loadPersistedSession,
+  savePersistedSession,
+} from './utils/sessionStore';
 
 const CsvViewer = lazy(() => import('./viewers/CsvViewer'));
 const JsonViewer = lazy(() => import('./viewers/JsonViewer'));
 const LogViewer = lazy(() => import('./viewers/LogViewer'));
 const DocViewer = lazy(() => import('./viewers/DocViewer'));
 const MarkdownViewer = lazy(() => import('./viewers/MarkdownViewer'));
+const CodeViewer = lazy(() => import('./viewers/CodeViewer'));
+const ZipViewer = lazy(() => import('./viewers/ZipViewer'));
 
 const THEME_STORAGE_KEY = 'fvo-theme';
 
@@ -64,6 +73,8 @@ function extForKind(kind: FileKind): string {
   switch (kind) {
     case 'csv':
       return 'csv';
+    case 'xlsx':
+      return 'xlsx';
     case 'json':
       return 'json';
     case 'markdown':
@@ -72,6 +83,10 @@ function extForKind(kind: FileKind): string {
       return 'docx';
     case 'doc':
       return 'doc';
+    case 'zip':
+      return 'zip';
+    case 'code':
+      return 'txt';
     default:
       return 'log';
   }
@@ -84,11 +99,15 @@ export default function App() {
   const [isDragging, setIsDragging] = useState(false);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteMode, setPaletteMode] = useState<'commands' | 'url'>('commands');
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const hydratedRef = useRef(false);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -98,7 +117,7 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 2200);
+    }, 2400);
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -167,6 +186,94 @@ export default function App() {
     [openBufferAsTab, notify]
   );
 
+  const openFromUrl = useCallback(
+    async (rawUrl: string) => {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawUrl);
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          throw new Error('Only HTTP/HTTPS URLs are supported');
+        }
+      } catch {
+        notify('Please enter a valid HTTP or HTTPS URL');
+        return;
+      }
+
+      notify('Fetching remote file…');
+      try {
+        const res = await fetch(parsedUrl.toString());
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const buffer = await res.arrayBuffer();
+        const pathName = decodeURIComponent(
+          parsedUrl.pathname.split('/').filter(Boolean).pop() || 'remote-file.txt'
+        );
+        openBufferAsTab(pathName, buffer, buffer.byteLength);
+        notify(`Opened ${pathName}`);
+      } catch {
+        notify('Could not fetch URL (network error or CORS blocked)');
+      }
+    },
+    [openBufferAsTab, notify]
+  );
+
+  // Hydrate persisted tabs from IndexedDB + handle ?sample= / ?url= params
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const sampleParam = params.get('sample');
+    const urlParam = params.get('url');
+
+    loadPersistedSession().then((session) => {
+      if (cancelled) return;
+      if (session && session.tabs.length > 0) {
+        setTabs(session.tabs);
+        setActiveTabId(session.activeTabId);
+      }
+      hydratedRef.current = true;
+
+      if (sampleParam) {
+        void handleLoadSample(sampleParam);
+      } else if (urlParam) {
+        void openFromUrl(urlParam);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [handleLoadSample, openFromUrl]);
+
+  // Persist open tabs to IndexedDB
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    if (tabs.length === 0) {
+      void clearPersistedSession();
+    } else {
+      savePersistedSession(tabs, activeTabId);
+    }
+  }, [tabs, activeTabId]);
+
+  // Chromium desktop PWA File Handling API
+  useEffect(() => {
+    if (!('launchQueue' in window) || !window.launchQueue) return;
+    window.launchQueue.setConsumer(async ({ files }) => {
+      if (!files || files.length === 0) return;
+      const loaded: File[] = [];
+      for (const handle of files) {
+        try {
+          loaded.push(await handle.getFile());
+        } catch {
+          notify('Could not open launched file');
+        }
+      }
+      if (loaded.length > 0) {
+        await openFiles(loaded);
+      }
+    });
+  }, [openFiles, notify]);
+
   const handleCloseTab = useCallback(
     (id: string) => {
       setTabs((prev) => {
@@ -182,6 +289,11 @@ export default function App() {
     },
     [activeTabId]
   );
+
+  const handleCloseAllTabs = useCallback(() => {
+    setTabs([]);
+    setActiveTabId(null);
+  }, []);
 
   const handleChangeKind = useCallback((id: string, kind: FileKind) => {
     setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, kind } : t)));
@@ -290,6 +402,24 @@ export default function App() {
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteMode('commands');
+        setPaletteOpen((v) => !v);
+        return;
+      }
+
+      if (e.altKey && (e.key === '[' || e.key === ']') && tabs.length > 1) {
+        e.preventDefault();
+        const curIdx = tabs.findIndex((t) => t.id === activeTabId);
+        const delta = e.key === ']' ? 1 : -1;
+        const base = curIdx === -1 ? 0 : curIdx;
+        const nextIdx = (base + delta + tabs.length) % tabs.length;
+        setActiveTabId(tabs[nextIdx].id);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -297,6 +427,13 @@ export default function App() {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
+
+      if (!isTyping && e.key === '?') {
+        e.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen((v) => !v);
+        return;
+      }
 
       if (!isTyping && e.key === '/' && searchInputRef.current) {
         e.preventDefault();
@@ -307,7 +444,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [triggerFilePicker]);
+  }, [triggerFilePicker, tabs, activeTabId]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
@@ -318,10 +455,12 @@ export default function App() {
       onChangeEncoding: handleChangeEncoding,
       onNotify: notify,
       searchInputRef,
+      onOpenGeneratedFile: openBufferAsTab,
     };
 
     switch (tab.kind) {
       case 'csv':
+      case 'xlsx':
         return <CsvViewer key={tab.id} {...props} />;
       case 'json':
         return <JsonViewer key={tab.id} {...props} />;
@@ -332,6 +471,10 @@ export default function App() {
         return <DocViewer key={tab.id} {...props} />;
       case 'markdown':
         return <MarkdownViewer key={tab.id} {...props} />;
+      case 'code':
+        return <CodeViewer key={tab.id} {...props} />;
+      case 'zip':
+        return <ZipViewer key={tab.id} {...props} />;
     }
   };
 
@@ -342,7 +485,6 @@ export default function App() {
         type="file"
         multiple
         className="sr-only"
-        accept=".csv,.tsv,.tab,.json,.jsonl,.ndjson,.geojson,.log,.out,.err,.txt,.docx,.doc,.md,.markdown,.mdx"
         onChange={(e) => {
           if (e.target.files?.length) {
             void openFiles(e.target.files);
@@ -358,6 +500,10 @@ export default function App() {
         onSelectTab={setActiveTabId}
         onCloseTab={handleCloseTab}
         onOpenPicker={triggerFilePicker}
+        onOpenPalette={() => {
+          setPaletteMode('commands');
+          setPaletteOpen(true);
+        }}
         onToggleTheme={toggleTheme}
       />
 
@@ -366,6 +512,10 @@ export default function App() {
           <LandingView
             onOpenPicker={triggerFilePicker}
             onLoadSample={handleLoadSample}
+            onOpenUrlPrompt={() => {
+              setPaletteMode('url');
+              setPaletteOpen(true);
+            }}
             loadingSampleId={loadingSampleId}
           />
         ) : (
@@ -386,6 +536,26 @@ export default function App() {
 
       {isDragging && <DropOverlay />}
       <Toast message={toast} />
+
+      <CommandPalette
+        open={paletteOpen}
+        initialMode={paletteMode}
+        tabs={tabs}
+        activeTab={activeTab}
+        theme={theme}
+        onClose={() => setPaletteOpen(false)}
+        onSelectTab={setActiveTabId}
+        onCloseTab={handleCloseTab}
+        onCloseAllTabs={handleCloseAllTabs}
+        onOpenPicker={triggerFilePicker}
+        onOpenUrl={(url) => void openFromUrl(url)}
+        onLoadSample={(id) => void handleLoadSample(id)}
+        onChangeKind={handleChangeKind}
+        onToggleTheme={toggleTheme}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

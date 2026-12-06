@@ -1,4 +1,4 @@
-import { FilePlus2, FileText, Moon, Sun, X } from 'lucide-react';
+import { Command, FilePlus2, FileText, Moon, Sun, X } from 'lucide-react';
 import type { OpenFileTab, ThemeMode } from '../types';
 import { FormatBadge } from './FormatBadge';
 
@@ -9,6 +9,7 @@ interface TopBarProps {
   onSelectTab: (id: string | null) => void;
   onCloseTab: (id: string) => void;
   onOpenPicker: () => void;
+  onOpenPalette: () => void;
   onToggleTheme: () => void;
 }
 
@@ -19,6 +20,7 @@ export function TopBar({
   onSelectTab,
   onCloseTab,
   onOpenPicker,
+  onOpenPalette,
   onToggleTheme,
 }: TopBarProps) {
   return (
@@ -48,13 +50,19 @@ export function TopBar({
                     aria-selected={isActive}
                     className={`dv-tab ${isActive ? 'is-active' : ''}`}
                     onClick={() => onSelectTab(tab.id)}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        onCloseTab(tab.id);
+                      }
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         onSelectTab(tab.id);
                       }
                     }}
-                    title={tab.name}
+                    title={`${tab.name} (middle-click to close)`}
                   >
                     <FormatBadge kind={tab.kind} />
                     <span className="dv-tab-name">{tab.name}</span>
@@ -78,6 +86,17 @@ export function TopBar({
       </div>
 
       <div className="dv-topbar-actions">
+        <button
+          type="button"
+          className="dv-btn dv-btn--ghost"
+          onClick={onOpenPalette}
+          title="Command palette (Ctrl/Cmd + K)"
+          aria-label="Command palette"
+        >
+          <Command size={13} />
+          <span className="dv-btn-label-hide-sm">⌘K</span>
+        </button>
+
         <button
           type="button"
           className="dv-btn dv-btn--primary"

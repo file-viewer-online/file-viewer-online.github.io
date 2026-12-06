@@ -42,19 +42,15 @@ export function isNumericValue(raw: string): boolean {
   return /^[+-]?(\d+(\.\d+)?|\.\d+)$/.test(cleaned);
 }
 
-export function parseCsvText(text: string, hasHeaderRow: boolean): ParsedCsv {
-  const result = Papa.parse<string[]>(text, {
-    skipEmptyLines: 'greedy',
-    delimitersToGuess: [',', '\t', ';', '|'],
-  });
-
-  const rawRows = (result.data ?? []).map((row) =>
-    Array.isArray(row) ? row.map((cell) => (cell == null ? '' : String(cell))) : []
-  );
-
-  const delimiter = result.meta?.delimiter || ',';
-  const delimiterLabel = getDelimiterLabel(delimiter);
-  const warnings = (result.errors ?? []).slice(0, 3).map((e) => e.message);
+export function buildTableFromRawRows(
+  rawRowsInput: string[][],
+  hasHeaderRow: boolean,
+  delimiter = ',',
+  delimiterLabel = getDelimiterLabel(delimiter),
+  warnings: string[] = []
+): ParsedCsv {
+  // Strip leading empty rows if any while keeping structure clean
+  const rawRows = rawRowsInput;
 
   if (rawRows.length === 0) {
     return {
@@ -119,4 +115,25 @@ export function parseCsvText(text: string, hasHeaderRow: boolean): ParsedCsv {
     defaultWidths,
     warnings,
   };
+}
+
+export function parseCsvText(text: string, hasHeaderRow: boolean): ParsedCsv {
+  const result = Papa.parse<string[]>(text, {
+    skipEmptyLines: 'greedy',
+    delimitersToGuess: [',', '\t', ';', '|'],
+  });
+
+  const rawRows = (result.data ?? []).map((row) =>
+    Array.isArray(row) ? row.map((cell) => (cell == null ? '' : String(cell))) : []
+  );
+
+  const delimiter = result.meta?.delimiter || ',';
+  const delimiterLabel = getDelimiterLabel(delimiter);
+  const warnings = (result.errors ?? []).slice(0, 3).map((e) => e.message);
+
+  return buildTableFromRawRows(rawRows, hasHeaderRow, delimiter, delimiterLabel, warnings);
+}
+
+export function serializeDelimited(rows: string[][], delimiter: string): string {
+  return Papa.unparse(rows, { delimiter });
 }

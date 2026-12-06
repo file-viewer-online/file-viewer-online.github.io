@@ -14,5 +14,23 @@
       "type": "image/svg+xml",
       "purpose": "any maskable"
     }
-  ]
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "text/csv": [".csv", ".tsv", ".tab"],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+        "application/json": [".json", ".jsonl", ".ndjson", ".geojson"],
+        "text/markdown": [".md", ".markdown"],
+        "text/plain": [".log", ".txt", ".yaml", ".yml", ".toml", ".xml", ".sql", ".py", ".ts", ".js"],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+        "application/msword": [".doc"],
+        "application/zip": [".zip"]
+      }
+    }
+  ],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  }
 }

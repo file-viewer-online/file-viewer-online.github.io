@@ -21,17 +21,34 @@
   line-height: 1.65;
 }
 
+.dv-json-virtual-inner {
+  position: relative;
+  max-width: 1040px;
+  margin: 0 auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dv-json-vrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+}
+
 .dv-json-node {
   position: relative;
 }
 
 .dv-json-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 4px;
   padding: 2px 6px;
   border-radius: 5px;
-  min-height: 25px;
+  min-height: 26px;
+  cursor: pointer;
   transition: background-color 90ms ease;
 }
 
@@ -40,6 +57,11 @@
 }
 
 .dv-json-row.is-match {
+  background: var(--accent-soft);
+}
+
+.dv-json-row.is-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
   background: var(--accent-soft);
 }
 
