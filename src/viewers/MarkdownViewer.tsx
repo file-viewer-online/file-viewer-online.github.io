@@ -144,6 +144,22 @@ export default function MarkdownViewer({
 
   const handleProseClick = (e: React.MouseEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;
+
+    // Smooth-scroll internal heading anchor links
+    const anchor = target?.closest('a[href^="#"]') as HTMLAnchorElement | null;
+    if (anchor) {
+      const hash = anchor.getAttribute('href')?.slice(1);
+      if (hash) {
+        const dest = scrollRef.current?.querySelector(`#${CSS.escape(hash)}`);
+        if (dest) {
+          e.preventDefault();
+          dest.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          setActiveHeadingId(hash);
+          return;
+        }
+      }
+    }
+
     const copyBtn = target?.closest('.dv-code-copy') as HTMLButtonElement | null;
     if (!copyBtn) return;
 
@@ -156,12 +172,11 @@ export default function MarkdownViewer({
         onNotify('Failed to copy — check clipboard permissions');
         return;
       }
-      const old = copyBtn.textContent;
-      copyBtn.textContent = 'Copied';
+      copyBtn.classList.add('is-copied');
       onNotify('Copied code block');
       window.setTimeout(() => {
-        copyBtn.textContent = old || 'Copy';
-      }, 1200);
+        copyBtn.classList.remove('is-copied');
+      }, 1400);
     });
   };
 
@@ -181,13 +196,17 @@ export default function MarkdownViewer({
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${tab.name}</title>
 <style>
-  body { font-family: system-ui, -apple-system, sans-serif; line-height: 1.7; color: #16181d; max-width: 760px; margin: 40px auto; padding: 0 20px; }
-  pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  pre { background: #f4f6fa; border: 1px solid #dfe3ea; border-radius: 8px; padding: 14px; overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; margin: 16px 0; }
-  th, td { border: 1px solid #dfe3ea; padding: 8px 10px; text-align: left; }
-  th { background: #f4f6fa; }
-  blockquote { border-left: 3px solid #126bcf; margin: 16px 0; padding: 4px 14px; color: #4b5563; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; font-size: 16px; line-height: 1.5; color: #1f2328; background: #ffffff; max-width: 980px; margin: 40px auto; padding: 0 32px; }
+  h1, h2 { padding-bottom: 0.3em; border-bottom: 1px solid #d1d9e0b3; font-weight: 600; }
+  a { color: #0969da; text-decoration: none; } a:hover { text-decoration: underline; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 85%; padding: 0.2em 0.4em; background: rgba(129, 139, 152, 0.12); border-radius: 6px; }
+  pre { background: #f6f8fa; border-radius: 6px; padding: 16px; overflow-x: auto; font-size: 85%; line-height: 1.45; }
+  pre code { padding: 0; background: transparent; font-size: 100%; }
+  table { border-collapse: collapse; margin: 16px 0; }
+  th, td { border: 1px solid #d1d9e0; padding: 6px 13px; }
+  tr:nth-child(2n) { background: #f6f8fa; }
+  blockquote { border-left: 0.25em solid #d1d9e0; margin: 16px 0; padding: 0 1em; color: #59636e; }
+  .gh-anchor, .gh-code-actions { display: none; }
 </style>
 </head>
 <body>
@@ -355,30 +374,52 @@ ${rendered.html}
           />
         )}
 
-        <div className="dv-doc-scroll" ref={scrollRef}>
+        <div className="dv-doc-scroll dv-gh-scroll" ref={scrollRef}>
           {mode === 'raw' ? (
             <pre className="dv-raw-paper">
               {query.trim() ? highlightMatches(decoded.text, query.trim()) : decoded.text}
             </pre>
           ) : (
-            <article className="dv-paper">
-              {rendered.frontmatter.length > 0 && (
-                <div className="dv-frontmatter" aria-label="Document metadata">
-                  {rendered.frontmatter.map((item, idx) => (
-                    <span key={idx} className="dv-frontmatter-item">
-                      <span className="dv-frontmatter-key">{item.key}:</span>
-                      <span className="dv-frontmatter-val">{item.value}</span>
-                    </span>
-                  ))}
-                </div>
-              )}
+            <article className="dv-gh-readme">
+              <header className="dv-gh-readme-head">
+                <span className="dv-gh-readme-title">
+                  <BookOpen size={15} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{tab.name}</span>
+                </span>
+                <span className="dv-gh-readme-meta">
+                  {formatNumber(rendered.wordCount)} words · {rendered.readingMinutes} min read
+                </span>
+              </header>
 
-              <div
-                ref={proseContainerRef}
-                className="dv-prose"
-                onClick={handleProseClick}
-                dangerouslySetInnerHTML={{ __html: rendered.html }}
-              />
+              <div className="dv-gh-readme-inner">
+                {rendered.frontmatter.length > 0 && (
+                  <div className="dv-gh-frontmatter" aria-label="Document metadata">
+                    <table>
+                      <thead>
+                        <tr>
+                          {rendered.frontmatter.map((item, idx) => (
+                            <th key={idx}>{item.key}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          {rendered.frontmatter.map((item, idx) => (
+                            <td key={idx}>{item.value}</td>
+                          ))}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div
+                  ref={proseContainerRef}
+                  className="markdown-body"
+                  onClick={handleProseClick}
+                  dangerouslySetInnerHTML={{ __html: rendered.html }}
+                />
+              </div>
             </article>
           )}
         </div>

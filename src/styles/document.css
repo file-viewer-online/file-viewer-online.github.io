@@ -474,3 +474,588 @@
     font-size: 24px;
   }
 }
+
+/* ==========================================================================
+   GitHub README.md Authentic Styling (Light & Dark Primer Aesthetic)
+   ========================================================================== */
+.dv-gh-scroll {
+  --gh-bg-canvas: #ffffff;
+  --gh-bg-page: #f6f8fa;
+  --gh-bg-subtle: #f6f8fa;
+  --gh-bg-neutral-muted: rgba(129, 139, 152, 0.12);
+  --gh-fg-default: #1f2328;
+  --gh-fg-muted: #59636e;
+  --gh-border-default: #d1d9e0;
+  --gh-border-muted: rgba(209, 217, 224, 0.7);
+  --gh-accent-fg: #0969da;
+  --gh-note: #0969da;
+  --gh-tip: #1a7f37;
+  --gh-important: #0e7490;
+  --gh-warning: #9a6700;
+  --gh-caution: #d1242f;
+  --gh-syn-keyword: #cf222e;
+  --gh-syn-string: #0a3069;
+  --gh-syn-number: #0550ae;
+  --gh-syn-comment: #59636e;
+  --gh-syn-fn: #0969da;
+  --gh-syn-tag: #116329;
+  --gh-syn-type: #953800;
+  background: var(--gh-bg-page);
+  padding: 24px 24px 64px;
+}
+
+:root[data-theme='dark'] .dv-gh-scroll {
+  --gh-bg-canvas: #0d1117;
+  --gh-bg-page: #010409;
+  --gh-bg-subtle: #151b23;
+  --gh-bg-neutral-muted: rgba(101, 108, 118, 0.2);
+  --gh-fg-default: #f0f6fc;
+  --gh-fg-muted: #9198a1;
+  --gh-border-default: #3d444d;
+  --gh-border-muted: rgba(61, 68, 77, 0.7);
+  --gh-accent-fg: #4493f8;
+  --gh-note: #4493f8;
+  --gh-tip: #3fb950;
+  --gh-important: #22d3ee;
+  --gh-warning: #d29922;
+  --gh-caution: #f85149;
+  --gh-syn-keyword: #ff7b72;
+  --gh-syn-string: #a5d6ff;
+  --gh-syn-number: #79c0ff;
+  --gh-syn-comment: #9198a1;
+  --gh-syn-fn: #58a6ff;
+  --gh-syn-tag: #7ee787;
+  --gh-syn-type: #ffa657;
+}
+
+.dv-gh-readme {
+  width: 100%;
+  max-width: 1012px;
+  margin: 0 auto;
+  background: var(--gh-bg-canvas);
+  border: 1px solid var(--gh-border-default);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.dv-gh-readme-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--gh-bg-subtle);
+  border-bottom: 1px solid var(--gh-border-default);
+  font-size: 13px;
+  color: var(--gh-fg-default);
+}
+
+.dv-gh-readme-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dv-gh-readme-meta {
+  font-size: 12px;
+  color: var(--gh-fg-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dv-gh-readme-inner {
+  padding: 32px 36px 44px;
+}
+
+/* GitHub-style YAML Frontmatter Table */
+.dv-gh-frontmatter {
+  margin-bottom: 20px;
+  overflow-x: auto;
+}
+
+.dv-gh-frontmatter table {
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--gh-fg-default);
+  width: max-content;
+  max-width: 100%;
+}
+
+.dv-gh-frontmatter th,
+.dv-gh-frontmatter td {
+  border: 1px solid var(--gh-border-default);
+  padding: 5px 12px;
+  text-align: left;
+}
+
+.dv-gh-frontmatter th {
+  background: var(--gh-bg-subtle);
+  color: var(--gh-fg-muted);
+  font-weight: 600;
+}
+
+/* GitHub .markdown-body Typography */
+.markdown-body {
+  color: var(--gh-fg-default);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif,
+    'Apple Color Emoji', 'Segoe UI Emoji';
+  font-size: 16px;
+  line-height: 1.5;
+  word-wrap: break-word;
+}
+
+.markdown-body > *:first-child {
+  margin-top: 0 !important;
+}
+
+.markdown-body > *:last-child {
+  margin-bottom: 0 !important;
+}
+
+.markdown-body a {
+  color: var(--gh-accent-fg);
+  text-decoration: none;
+}
+
+.markdown-body a:hover {
+  text-decoration: underline;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  position: relative;
+  margin-top: 24px;
+  margin-bottom: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--gh-fg-default);
+  scroll-margin-top: 20px;
+}
+
+.markdown-body h1 {
+  font-size: 2em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--gh-border-muted);
+}
+
+.markdown-body h2 {
+  font-size: 1.5em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--gh-border-muted);
+}
+
+.markdown-body h3 {
+  font-size: 1.25em;
+}
+
+.markdown-body h4 {
+  font-size: 1em;
+}
+
+.markdown-body h5 {
+  font-size: 0.875em;
+}
+
+.markdown-body h6 {
+  font-size: 0.85em;
+  color: var(--gh-fg-muted);
+}
+
+/* Hover Anchor Link beside Headings (GitHub style) */
+.gh-heading .gh-anchor {
+  position: absolute;
+  left: -22px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gh-fg-muted, var(--text-muted));
+  opacity: 0;
+  text-decoration: none;
+  transition: opacity 110ms ease, color 110ms ease;
+}
+
+.gh-heading:hover .gh-anchor,
+.gh-heading .gh-anchor:focus-visible {
+  opacity: 1;
+}
+
+.gh-heading .gh-anchor:hover {
+  color: var(--gh-accent-fg, var(--accent));
+}
+
+.dv-prose .gh-heading {
+  position: relative;
+}
+
+.markdown-body p,
+.markdown-body blockquote,
+.markdown-body ul,
+.markdown-body ol,
+.markdown-body dl,
+.markdown-body table,
+.markdown-body pre,
+.markdown-body details {
+  margin-top: 0;
+  margin-bottom: 16px;
+}
+
+.markdown-body hr {
+  height: 0.25em;
+  padding: 0;
+  margin: 24px 0;
+  background-color: var(--gh-border-default);
+  border: 0;
+}
+
+.markdown-body blockquote {
+  padding: 0 1em;
+  color: var(--gh-fg-muted);
+  border-left: 0.25em solid var(--gh-border-default);
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.markdown-body blockquote > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  padding-left: 2em;
+}
+
+.markdown-body ul ul,
+.markdown-body ul ol,
+.markdown-body ol ol,
+.markdown-body ol ul {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.markdown-body li + li {
+  margin-top: 0.25em;
+}
+
+.markdown-body li:has(> input[type='checkbox']) {
+  list-style-type: none;
+  margin-left: -1.4em;
+}
+
+.markdown-body input[type='checkbox'] {
+  margin: 0 0.45em 0.15em 0;
+  vertical-align: middle;
+  accent-color: var(--gh-accent-fg);
+}
+
+.markdown-body code,
+.markdown-body tt {
+  padding: 0.2em 0.4em;
+  margin: 0;
+  font-size: 85%;
+  white-space: break-spaces;
+  background-color: var(--gh-bg-neutral-muted);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+.markdown-body pre code {
+  display: block;
+  padding: 0;
+  margin: 0;
+  font-size: 100%;
+  white-space: pre;
+  background: transparent;
+  border-radius: 0;
+}
+
+/* GitHub Code Block with Floating Hover Copy */
+.gh-codeblock {
+  position: relative;
+  margin: 0 0 16px;
+  border-radius: 6px;
+  background-color: var(--gh-bg-subtle, var(--bg-canvas));
+  border: none;
+  overflow: hidden;
+}
+
+.dv-prose .gh-codeblock {
+  border: 1px solid var(--border-hairline);
+}
+
+.markdown-body .gh-codeblock pre {
+  margin: 0;
+  padding: 16px;
+  overflow-x: auto;
+  font-size: 85%;
+  line-height: 1.45;
+  background: transparent;
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+.gh-code-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gh-code-lang {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--gh-fg-muted, var(--text-muted));
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--gh-bg-canvas, var(--bg-surface));
+  border: 1px solid var(--gh-border-muted, var(--border-hairline));
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.gh-code-copy {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--gh-border-default, var(--border-hairline));
+  background: var(--gh-bg-canvas, var(--bg-surface));
+  color: var(--gh-fg-muted, var(--text-secondary));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.gh-codeblock:hover .gh-code-copy,
+.gh-code-copy:focus-visible,
+.gh-code-copy.is-copied {
+  opacity: 1;
+}
+
+.gh-code-copy:hover {
+  color: var(--gh-fg-default, var(--text-primary));
+  border-color: var(--gh-fg-muted, var(--border-strong));
+}
+
+.gh-code-copy.is-copied {
+  color: var(--gh-tip, #1a7f37);
+  border-color: var(--gh-tip, #1a7f37);
+}
+
+/* GitHub Primer Syntax Palette inside .markdown-body */
+.markdown-body .hljs {
+  color: var(--gh-fg-default);
+}
+.markdown-body .hljs-keyword,
+.markdown-body .hljs-selector-tag,
+.markdown-body .hljs-template-tag,
+.markdown-body .hljs-deletion {
+  color: var(--gh-syn-keyword);
+  font-weight: 400;
+}
+.markdown-body .hljs-string,
+.markdown-body .hljs-doctag,
+.markdown-body .hljs-regexp {
+  color: var(--gh-syn-string);
+}
+.markdown-body .hljs-number,
+.markdown-body .hljs-literal,
+.markdown-body .hljs-symbol,
+.markdown-body .hljs-attr,
+.markdown-body .hljs-attribute,
+.markdown-body .hljs-variable,
+.markdown-body .hljs-property {
+  color: var(--gh-syn-number);
+}
+.markdown-body .hljs-comment,
+.markdown-body .hljs-quote {
+  color: var(--gh-syn-comment);
+  font-style: normal;
+}
+.markdown-body .hljs-title,
+.markdown-body .hljs-title\.function_,
+.markdown-body .hljs-section {
+  color: var(--gh-syn-fn);
+  font-weight: 600;
+}
+.markdown-body .hljs-name,
+.markdown-body .hljs-tag,
+.markdown-body .hljs-addition {
+  color: var(--gh-syn-tag);
+}
+.markdown-body .hljs-type,
+.markdown-body .hljs-built_in,
+.markdown-body .hljs-title\.class_,
+.markdown-body .hljs-class {
+  color: var(--gh-syn-type);
+}
+
+/* GitHub Tables */
+.markdown-body .gh-table-wrap {
+  margin: 0 0 16px;
+  overflow-x: auto;
+  border: none;
+  border-radius: 0;
+}
+
+.markdown-body table {
+  border-spacing: 0;
+  border-collapse: collapse;
+  display: table;
+  width: max-content;
+  max-width: 100%;
+  margin: 0;
+}
+
+.markdown-body table th {
+  font-weight: 600;
+  background: var(--gh-bg-canvas);
+}
+
+.markdown-body table th,
+.markdown-body table td {
+  padding: 6px 13px;
+  border: 1px solid var(--gh-border-default);
+}
+
+.markdown-body table tr {
+  background-color: var(--gh-bg-canvas);
+  border-top: 1px solid var(--gh-border-muted);
+}
+
+.markdown-body table tbody tr:nth-child(2n) {
+  background-color: var(--gh-bg-subtle);
+}
+
+/* GitHub Alerts (> [!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION]) */
+.markdown-alert {
+  padding: 8px 16px;
+  margin-bottom: 16px;
+  color: inherit;
+  border-left: 0.25em solid var(--gh-border-default, var(--border-strong));
+}
+
+.markdown-alert > :first-child {
+  margin-top: 0;
+}
+
+.markdown-alert > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-alert-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1;
+  margin: 0 0 8px !important;
+}
+
+.markdown-alert-note {
+  border-left-color: var(--gh-note, #0969da);
+}
+.markdown-alert-note .markdown-alert-title {
+  color: var(--gh-note, #0969da);
+}
+
+.markdown-alert-tip {
+  border-left-color: var(--gh-tip, #1a7f37);
+}
+.markdown-alert-tip .markdown-alert-title {
+  color: var(--gh-tip, #1a7f37);
+}
+
+.markdown-alert-important {
+  border-left-color: var(--gh-important, #0e7490);
+}
+.markdown-alert-important .markdown-alert-title {
+  color: var(--gh-important, #0e7490);
+}
+
+.markdown-alert-warning {
+  border-left-color: var(--gh-warning, #9a6700);
+}
+.markdown-alert-warning .markdown-alert-title {
+  color: var(--gh-warning, #9a6700);
+}
+
+.markdown-alert-caution {
+  border-left-color: var(--gh-caution, #d1242f);
+}
+.markdown-alert-caution .markdown-alert-title {
+  color: var(--gh-caution, #d1242f);
+}
+
+/* GitHub kbd, details, images & shields.io badges */
+.markdown-body kbd {
+  display: inline-block;
+  padding: 3px 5px;
+  font: 11px ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  line-height: 10px;
+  color: var(--gh-fg-default);
+  vertical-align: middle;
+  background-color: var(--gh-bg-subtle);
+  border: 1px solid var(--gh-border-muted);
+  border-bottom-color: var(--gh-border-default);
+  border-radius: 6px;
+  box-shadow: inset 0 -1px 0 var(--gh-border-default);
+}
+
+.markdown-body details summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+  box-sizing: content-box;
+  background-color: transparent;
+  vertical-align: middle;
+}
+
+.markdown-body del {
+  color: var(--gh-fg-muted);
+}
+
+.markdown-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 0;
+}
+
+@media (max-width: 640px) {
+  .dv-gh-scroll {
+    padding: 12px 10px 44px;
+  }
+
+  .dv-gh-readme-inner {
+    padding: 20px 16px 28px;
+  }
+
+  .gh-heading .gh-anchor {
+    display: none;
+  }
+}
