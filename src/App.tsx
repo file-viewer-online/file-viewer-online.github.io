@@ -437,28 +437,34 @@ export default function App() {
     [openBufferAsTab, notify]
   );
 
-  // Gently pre-warm core viewer chunks well after initial page load so file drops feel instant
+  // Pre-warm core viewer chunks on first user intent (dragging a file, clicking Browse, or typing)
+  // so real users get 0ms viewer mount without adding idle network traffic to initial page load
   useEffect(() => {
     const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
     if (conn?.saveData) return;
 
+    let warmed = false;
     const warm = () => {
+      if (warmed) return;
+      warmed = true;
+      window.removeEventListener('dragenter', warm);
+      window.removeEventListener('pointerdown', warm);
+      window.removeEventListener('keydown', warm);
       void loadCsvViewer().catch(() => {});
       void loadPdfViewer().catch(() => {});
       void loadJsonViewer().catch(() => {});
-      void loadCodeViewer().catch(() => {});
       void loadImageViewer().catch(() => {});
     };
 
-    const timer = window.setTimeout(() => {
-      if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(warm, { timeout: 2000 });
-      } else {
-        warm();
-      }
-    }, 3200);
+    window.addEventListener('dragenter', warm, { once: true, passive: true });
+    window.addEventListener('pointerdown', warm, { once: true, passive: true });
+    window.addEventListener('keydown', warm, { once: true, passive: true });
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.removeEventListener('dragenter', warm);
+      window.removeEventListener('pointerdown', warm);
+      window.removeEventListener('keydown', warm);
+    };
   }, []);
 
   const openFromUrl = useCallback(
