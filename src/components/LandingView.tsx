@@ -1,6 +1,6 @@
 import { FileUp } from 'lucide-react';
 import { Fragment } from 'react';
-import { SAMPLE_SPECS } from '../utils/samples';
+import { SAMPLE_SPECS } from '../utils/sampleSpecs';
 
 interface LandingViewProps {
   onOpenPicker: () => void;
@@ -51,10 +51,14 @@ export function LandingView({
         </div>
 
         <div className="dv-samples-inline" aria-label="Sample files">
-          <span>Try:</span>
+          <span className="dv-samples-label">Try:</span>
           {SAMPLE_SPECS.filter((s) => s.featured !== false).map((sample, idx) => (
             <Fragment key={sample.id}>
-              {idx > 0 && <span aria-hidden="true">·</span>}
+              {idx > 0 && (
+                <span className="dv-sample-dot" aria-hidden="true">
+                  ·
+                </span>
+              )}
               <button
                 type="button"
                 className="dv-sample-link"
@@ -66,7 +70,9 @@ export function LandingView({
               </button>
             </Fragment>
           ))}
-          <span aria-hidden="true">·</span>
+          <span className="dv-sample-dot" aria-hidden="true">
+            ·
+          </span>
           <button type="button" className="dv-sample-link" onClick={onOpenUrlPrompt}>
             URL…
           </button>

@@ -1,3 +1,4 @@
+import '../styles/viewer-chrome.css';
 import {
   FilePlus2,
   FileText,
@@ -12,7 +13,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileKind, OpenFileTab, ThemeMode } from '../types';
 import { FORMAT_META, SWITCHABLE_TEXT_KINDS } from '../utils/fileDetect';
-import { SAMPLE_SPECS } from '../utils/samples';
+import { SAMPLE_SPECS } from '../utils/sampleSpecs';
 
 interface CommandItem {
   id: string;

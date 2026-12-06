@@ -6,13 +6,12 @@ import {
   useEffect,
   useRef,
   useState,
+  type ComponentType,
   type ReactNode,
 } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
-import { CommandPalette } from './components/CommandPalette';
 import { DropOverlay } from './components/DropOverlay';
 import { LandingView } from './components/LandingView';
-import { ShortcutsModal } from './components/ShortcutsModal';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import type {
@@ -32,34 +31,99 @@ import {
   validateFilePreRead,
 } from './utils/fileGuard';
 import { formatBytes } from './utils/formatBytes';
-import { buildSampleFile } from './utils/samples';
 import {
   clearPersistedSession,
   loadPersistedSession,
   savePersistedSession,
 } from './utils/sessionStore';
 
-const CsvViewer = lazy(() => import('./viewers/CsvViewer'));
-const JsonViewer = lazy(() => import('./viewers/JsonViewer'));
-const LogViewer = lazy(() => import('./viewers/LogViewer'));
-const DocViewer = lazy(() => import('./viewers/DocViewer'));
-const MarkdownViewer = lazy(() => import('./viewers/MarkdownViewer'));
-const CodeViewer = lazy(() => import('./viewers/CodeViewer'));
-const ZipViewer = lazy(() => import('./viewers/ZipViewer'));
-const PdfViewer = lazy(() => import('./viewers/PdfViewer'));
-const ImageViewer = lazy(() => import('./viewers/ImageViewer'));
-const MediaViewer = lazy(() => import('./viewers/MediaViewer'));
-const PptxViewer = lazy(() => import('./viewers/PptxViewer'));
-const RecordViewer = lazy(() => import('./viewers/RecordViewer'));
-const NotebookViewer = lazy(() => import('./viewers/NotebookViewer'));
-const XmindViewer = lazy(() => import('./viewers/XmindViewer'));
-const SubtitleViewer = lazy(() => import('./viewers/SubtitleViewer'));
-const Model3DViewer = lazy(() => import('./viewers/Model3DViewer'));
-const EpubViewer = lazy(() => import('./viewers/EpubViewer'));
-const FontViewer = lazy(() => import('./viewers/FontViewer'));
-const HarViewer = lazy(() => import('./viewers/HarViewer'));
-const SqliteViewer = lazy(() => import('./viewers/SqliteViewer'));
-const PsdViewer = lazy(() => import('./viewers/PsdViewer'));
+const CHUNK_RELOAD_KEY = 'fvo-chunk-reload-ts';
+
+function isChunkLoadError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    /failed to fetch dynamically imported module/i.test(msg) ||
+    /importing a module script failed/i.test(msg) ||
+    /error loading dynamically imported module/i.test(msg) ||
+    /chunkloaderror/i.test(msg) ||
+    /loading chunk .* failed/i.test(msg)
+  );
+}
+
+function triggerCleanReload(): boolean {
+  try {
+    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+    if (Date.now() - last < 30_000) {
+      return false;
+    }
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+  } catch {
+    // Proceed even if sessionStorage is restricted
+  }
+  window.location.reload();
+  return true;
+}
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  importer: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    const delays = [250, 700];
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        return await importer();
+      } catch (err) {
+        lastError = err;
+        if (attempt < delays.length) {
+          await new Promise<void>((r) => window.setTimeout(r, delays[attempt]));
+        }
+      }
+    }
+    if (isChunkLoadError(lastError)) {
+      if (triggerCleanReload()) {
+        // Keep Suspense pending while browser reloads to the latest deployed build
+        return await new Promise<{ default: T }>(() => {});
+      }
+    }
+    throw lastError;
+  });
+}
+
+const loadCsvViewer = () => import('./viewers/CsvViewer');
+const loadJsonViewer = () => import('./viewers/JsonViewer');
+const loadCodeViewer = () => import('./viewers/CodeViewer');
+const loadPdfViewer = () => import('./viewers/PdfViewer');
+const loadImageViewer = () => import('./viewers/ImageViewer');
+
+const CsvViewer = lazyWithRetry(loadCsvViewer);
+const JsonViewer = lazyWithRetry(loadJsonViewer);
+const LogViewer = lazyWithRetry(() => import('./viewers/LogViewer'));
+const DocViewer = lazyWithRetry(() => import('./viewers/DocViewer'));
+const MarkdownViewer = lazyWithRetry(() => import('./viewers/MarkdownViewer'));
+const CodeViewer = lazyWithRetry(loadCodeViewer);
+const ZipViewer = lazyWithRetry(() => import('./viewers/ZipViewer'));
+const PdfViewer = lazyWithRetry(loadPdfViewer);
+const ImageViewer = lazyWithRetry(loadImageViewer);
+const MediaViewer = lazyWithRetry(() => import('./viewers/MediaViewer'));
+const PptxViewer = lazyWithRetry(() => import('./viewers/PptxViewer'));
+const RecordViewer = lazyWithRetry(() => import('./viewers/RecordViewer'));
+const NotebookViewer = lazyWithRetry(() => import('./viewers/NotebookViewer'));
+const XmindViewer = lazyWithRetry(() => import('./viewers/XmindViewer'));
+const SubtitleViewer = lazyWithRetry(() => import('./viewers/SubtitleViewer'));
+const Model3DViewer = lazyWithRetry(() => import('./viewers/Model3DViewer'));
+const EpubViewer = lazyWithRetry(() => import('./viewers/EpubViewer'));
+const FontViewer = lazyWithRetry(() => import('./viewers/FontViewer'));
+const HarViewer = lazyWithRetry(() => import('./viewers/HarViewer'));
+const SqliteViewer = lazyWithRetry(() => import('./viewers/SqliteViewer'));
+const PsdViewer = lazyWithRetry(() => import('./viewers/PsdViewer'));
+
+const CommandPalette = lazyWithRetry(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const ShortcutsModal = lazyWithRetry(() =>
+  import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
+);
 
 const THEME_STORAGE_KEY = 'fvo-theme';
 const HEADER_SNIFF_BYTES = 65536;
@@ -77,16 +141,32 @@ class ViewerErrorBoundary extends Component<{ children: ReactNode }, ErrorBounda
 
   render() {
     if (this.state.error) {
+      const chunkErr = isChunkLoadError(this.state.error);
       return (
         <div className="dv-state-box">
-          <p>Failed to render file: {this.state.error.message}</p>
-          <button
-            type="button"
-            className="dv-btn"
-            onClick={() => this.setState({ error: null })}
-          >
-            Retry
-          </button>
+          <p>
+            {chunkErr
+              ? 'A newer version of the app was deployed or the viewer chunk failed to load.'
+              : `Failed to render file: ${this.state.error.message}`}
+          </p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="dv-btn dv-btn--primary"
+              onClick={() => window.location.reload()}
+            >
+              Reload app
+            </button>
+            {!chunkErr && (
+              <button
+                type="button"
+                className="dv-btn"
+                onClick={() => this.setState({ error: null })}
+              >
+                Retry
+              </button>
+            )}
+          </div>
         </div>
       );
     }
@@ -345,6 +425,7 @@ export default function App() {
     async (sampleId: string) => {
       setLoadingSampleId(sampleId);
       try {
+        const { buildSampleFile } = await import('./utils/samples');
         const sample = await buildSampleFile(sampleId);
         openBufferAsTab(sample.name, sample.buffer);
       } catch {
@@ -355,6 +436,30 @@ export default function App() {
     },
     [openBufferAsTab, notify]
   );
+
+  // Gently pre-warm core viewer chunks well after initial page load so file drops feel instant
+  useEffect(() => {
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) return;
+
+    const warm = () => {
+      void loadCsvViewer().catch(() => {});
+      void loadPdfViewer().catch(() => {});
+      void loadJsonViewer().catch(() => {});
+      void loadCodeViewer().catch(() => {});
+      void loadImageViewer().catch(() => {});
+    };
+
+    const timer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(warm, { timeout: 2000 });
+      } else {
+        warm();
+      }
+    }, 3200);
+
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const openFromUrl = useCallback(
     async (rawUrl: string) => {
@@ -477,7 +582,17 @@ export default function App() {
   }, []);
 
   const handleChangeKind = useCallback((id: string, kind: FileKind) => {
-    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, kind } : t)));
+    setTabs((prev) => {
+      const target = prev.find((t) => t.id === id);
+      if (target && target.buffer.byteLength === 0 && target.blob && kind !== 'csv' && kind !== 'pdf' && kind !== 'image' && kind !== 'audio' && kind !== 'video') {
+        void target.blob.arrayBuffer().then((buf) => {
+          setTabs((curr) =>
+            curr.map((t) => (t.id === id ? { ...t, buffer: buf, kind } : t))
+          );
+        });
+      }
+      return prev.map((t) => (t.id === id ? { ...t, kind } : t));
+    });
   }, []);
 
   const handleChangeEncoding = useCallback((id: string, encoding: EncodingChoice) => {
@@ -715,11 +830,16 @@ export default function App() {
 
   return (
     <div className="dv-app">
+      <label htmlFor="fvo-file-input" className="sr-only">
+        Choose local files to open
+      </label>
       <input
+        id="fvo-file-input"
         ref={fileInputRef}
         type="file"
         multiple
         className="sr-only"
+        aria-label="Choose local files to open"
         onChange={(e) => {
           if (e.target.files?.length) {
             void openFiles(e.target.files);
@@ -836,25 +956,33 @@ export default function App() {
         </div>
       )}
 
-      <CommandPalette
-        open={paletteOpen}
-        initialMode={paletteMode}
-        tabs={tabs}
-        activeTab={activeTab}
-        theme={theme}
-        onClose={() => setPaletteOpen(false)}
-        onSelectTab={setActiveTabId}
-        onCloseTab={handleCloseTab}
-        onCloseAllTabs={handleCloseAllTabs}
-        onOpenPicker={triggerFilePicker}
-        onOpenUrl={(url) => void openFromUrl(url)}
-        onLoadSample={(id) => void handleLoadSample(id)}
-        onChangeKind={handleChangeKind}
-        onToggleTheme={toggleTheme}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-      />
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
+            initialMode={paletteMode}
+            tabs={tabs}
+            activeTab={activeTab}
+            theme={theme}
+            onClose={() => setPaletteOpen(false)}
+            onSelectTab={setActiveTabId}
+            onCloseTab={handleCloseTab}
+            onCloseAllTabs={handleCloseAllTabs}
+            onOpenPicker={triggerFilePicker}
+            onOpenUrl={(url) => void openFromUrl(url)}
+            onLoadSample={(id) => void handleLoadSample(id)}
+            onChangeKind={handleChangeKind}
+            onToggleTheme={toggleTheme}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+          />
+        </Suspense>
+      )}
 
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

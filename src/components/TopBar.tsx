@@ -39,7 +39,7 @@ export function TopBar({
         {tabs.length > 0 && (
           <>
             <span className="dv-divider-v" aria-hidden="true" />
-            <nav className="dv-tabs-scroll" aria-label="Open files">
+            <div className="dv-tabs-scroll" role="tablist" aria-label="Open files">
               {tabs.map((tab) => {
                 const isActive = tab.id === activeTabId;
                 return (
@@ -80,7 +80,7 @@ export function TopBar({
                   </div>
                 );
               })}
-            </nav>
+            </div>
           </>
         )}
       </div>
@@ -102,6 +102,7 @@ export function TopBar({
           className="dv-btn dv-btn--primary"
           onClick={onOpenPicker}
           title="Open file (Ctrl/Cmd + O)"
+          aria-label="Open file"
         >
           <FilePlus2 size={14} />
           <span className="dv-btn-label-hide-sm">Open file</span>

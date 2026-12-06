@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/csv.css';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
@@ -13,21 +15,24 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import {
   buildTableFromRawRows,
   isNumericValue,
-  parseCsvText,
   parseNumericValue,
   serializeDelimited,
 } from '../utils/csvParser';
 import { decodeBuffer } from '../utils/encoding';
+import { fastParseCsvRows } from '../utils/fastCsvScanner';
 import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
 import { parseXlsxWorkbook, type XlsxSheetRaw } from '../utils/xlsxParser';
+
+const SYNC_CSV_BYTE_LIMIT = 256 * 1024;
+const TEXT_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 async function parseWorkbook(buffer: ArrayBuffer, name: string): Promise<XlsxSheetRaw[]> {
   const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 16));
@@ -79,9 +84,22 @@ interface UndoEntry {
   prev: string | undefined;
 }
 
+interface CsvWorkerState {
+  rawRows: string[][];
+  delimiter: string;
+  delimiterLabel: string;
+  encodingLabel: string;
+  isPartial: boolean;
+  loading: boolean;
+  progressPct: number;
+  progressRows: number;
+  error: string | null;
+}
+
 function visualWidth(str: string): number {
   let w = 0;
-  for (let i = 0; i < str.length; i += 1) {
+  const limit = Math.min(str.length, 80);
+  for (let i = 0; i < limit; i += 1) {
     w += str.charCodeAt(i) > 255 ? 2 : 1;
   }
   return w;
@@ -99,6 +117,7 @@ export default function CsvViewer({
   const [hasHeader, setHasHeader] = useState(true);
   const [compact, setCompact] = useState(true);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [sort, setSort] = useState<SortState>({ col: -1, dir: null });
   const [colWidths, setColWidths] = useState<number[]>([]);
   const [selectedRowIdx, setSelectedRowIdx] = useState<number | null>(null);
@@ -110,15 +129,30 @@ export default function CsvViewer({
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [bannerCollapsed, setBannerCollapsed] = useState(false);
 
-  // Excel / ODS workbook state
+  // Excel / ODS / Parquet workbook state
   const [sheets, setSheets] = useState<XlsxSheetRaw[]>([]);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [xlsxLoading, setXlsxLoading] = useState(isXlsx);
   const [xlsxError, setXlsxError] = useState<string | null>(null);
 
+  // Progressive Worker CSV/TSV state
+  const [csvState, setCsvState] = useState<CsvWorkerState>({
+    rawRows: [],
+    delimiter: ',',
+    delimiterLabel: 'Comma (,)',
+    encodingLabel: tab.detectedEncoding || 'UTF-8',
+    isPartial: false,
+    loading: false,
+    progressPct: 0,
+    progressRows: 0,
+    error: null,
+  });
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const csvJobRef = useRef(0);
 
+  // Spreadsheet parsing effect
   useEffect(() => {
     if (!isXlsx) {
       setSheets([]);
@@ -133,22 +167,157 @@ export default function CsvViewer({
     setActiveSheetIdx(0);
     setBannerCollapsed(false);
 
-    parseWorkbook(tab.buffer, tab.name)
-      .then((loaded) => {
-        if (cancelled) return;
-        setSheets(loaded);
-        setXlsxLoading(false);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setXlsxError(err instanceof Error ? err.message : 'Failed to parse spreadsheet');
-        setXlsxLoading(false);
-      });
+    (async () => {
+      const buf =
+        tab.buffer.byteLength > 0
+          ? tab.buffer
+          : tab.blob
+          ? await tab.blob.arrayBuffer()
+          : new ArrayBuffer(0);
+      const loaded = await parseWorkbook(buf, tab.name);
+      if (cancelled) return;
+      setSheets(loaded);
+      setXlsxLoading(false);
+    })().catch((err) => {
+      if (cancelled) return;
+      setXlsxError(err instanceof Error ? err.message : 'Failed to parse spreadsheet');
+      setXlsxLoading(false);
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [tab.id, tab.name, tab.buffer, isXlsx]);
+  }, [tab.id, tab.name, tab.buffer, tab.blob, isXlsx]);
+
+  // CSV/TSV parsing effect (fast sync for small buffers, progressive Web Worker for large/blob files)
+  useEffect(() => {
+    if (isXlsx) return;
+
+    const totalSize = tab.blob ? tab.blob.size : tab.buffer.byteLength;
+    if (!tab.blob && totalSize <= SYNC_CSV_BYTE_LIMIT) {
+      const dec = decodeBuffer(tab.buffer, tab.encoding);
+      const res = fastParseCsvRows(dec.text);
+      setCsvState({
+        rawRows: res.rows,
+        delimiter: res.delimiter,
+        delimiterLabel: res.delimiterLabel,
+        encodingLabel: dec.encoding,
+        isPartial: false,
+        loading: false,
+        progressPct: 100,
+        progressRows: res.rows.length,
+        error: null,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    const jobId = ++csvJobRef.current;
+
+    setCsvState((prev) => ({
+      ...prev,
+      rawRows: [],
+      isPartial: false,
+      loading: true,
+      progressPct: 0,
+      progressRows: 0,
+      error: null,
+    }));
+
+    const worker = new Worker(new URL('../workers/csvWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+
+    worker.onmessage = (ev: MessageEvent) => {
+      if (cancelled) return;
+      const msg = ev.data as
+        | {
+            type: 'preview';
+            jobId: number;
+            rawRows: string[][];
+            delimiter: string;
+            delimiterLabel: string;
+            encodingLabel: string;
+          }
+        | { type: 'progress'; jobId: number; pct: number; rowCount: number }
+        | {
+            type: 'complete';
+            jobId: number;
+            rawRows: string[][];
+            delimiter: string;
+            delimiterLabel: string;
+            encodingLabel: string;
+          }
+        | { type: 'error'; jobId: number; message: string };
+
+      if (msg.jobId !== jobId) return;
+
+      if (msg.type === 'preview') {
+        setCsvState({
+          rawRows: msg.rawRows,
+          delimiter: msg.delimiter,
+          delimiterLabel: msg.delimiterLabel,
+          encodingLabel: msg.encodingLabel,
+          isPartial: true,
+          loading: false,
+          progressPct: 5,
+          progressRows: msg.rawRows.length,
+          error: null,
+        });
+      } else if (msg.type === 'progress') {
+        setCsvState((prev) => ({
+          ...prev,
+          progressPct: msg.pct,
+          progressRows: msg.rowCount,
+        }));
+      } else if (msg.type === 'complete') {
+        setCsvState({
+          rawRows: msg.rawRows,
+          delimiter: msg.delimiter,
+          delimiterLabel: msg.delimiterLabel,
+          encodingLabel: msg.encodingLabel,
+          isPartial: false,
+          loading: false,
+          progressPct: 100,
+          progressRows: msg.rawRows.length,
+          error: null,
+        });
+        worker.terminate();
+      } else if (msg.type === 'error') {
+        setCsvState((prev) => ({
+          ...prev,
+          loading: false,
+          isPartial: false,
+          error: msg.message,
+        }));
+        worker.terminate();
+      }
+    };
+
+    worker.onerror = (ev) => {
+      if (cancelled) return;
+      setCsvState((prev) => ({
+        ...prev,
+        loading: false,
+        isPartial: false,
+        error: ev.message || 'CSV worker failed',
+      }));
+      worker.terminate();
+    };
+
+    worker.postMessage({
+      type: 'parse',
+      jobId,
+      blob: tab.blob,
+      buffer: tab.blob ? undefined : tab.buffer,
+      encoding: tab.encoding,
+    });
+
+    return () => {
+      cancelled = true;
+      worker.terminate();
+    };
+  }, [isXlsx, tab.id, tab.blob, tab.buffer, tab.encoding]);
 
   // Reset edits when switching files
   useEffect(() => {
@@ -160,11 +329,6 @@ export default function CsvViewer({
     setQuery('');
     setBannerCollapsed(false);
   }, [tab.id]);
-
-  const decoded = useMemo(() => {
-    if (isXlsx) return { text: '', encoding: 'Spreadsheet' };
-    return decodeBuffer(tab.buffer, tab.encoding);
-  }, [isXlsx, tab.buffer, tab.encoding]);
 
   const activeSheet = isXlsx ? sheets[activeSheetIdx] : undefined;
 
@@ -182,8 +346,14 @@ export default function CsvViewer({
         activeSheet.colWidths
       );
     }
-    return parseCsvText(decoded.text, hasHeader);
-  }, [isXlsx, activeSheet, decoded.text, hasHeader]);
+    return buildTableFromRawRows(
+      csvState.rawRows,
+      hasHeader,
+      csvState.delimiter,
+      csvState.delimiterLabel,
+      []
+    );
+  }, [isXlsx, activeSheet, csvState.rawRows, csvState.delimiter, csvState.delimiterLabel, hasHeader]);
 
   useEffect(() => {
     setColWidths(parsed.defaultWidths);
@@ -203,9 +373,10 @@ export default function CsvViewer({
 
   const getCellValue = useCallback(
     (dataIdx: number, colIdx: number): string => {
-      const key = makeEditKey(dataIdx, colIdx);
-      const edited = edits.get(key);
-      if (edited !== undefined) return edited;
+      if (edits.size > 0) {
+        const edited = edits.get(makeEditKey(dataIdx, colIdx));
+        if (edited !== undefined) return edited;
+      }
       return parsed.rows[dataIdx]?.[colIdx] ?? '';
     },
     [edits, makeEditKey, parsed.rows]
@@ -275,50 +446,87 @@ export default function CsvViewer({
   };
 
   const filteredAndSortedIndices = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
+    const rowCount = parsed.rows.length;
+    const colCount = parsed.headers.length;
+    const hasEdits = edits.size > 0;
     const indices: number[] = [];
 
-    for (let i = 0; i < parsed.rows.length; i += 1) {
-      if (!q) {
+    if (!q) {
+      for (let i = 0; i < rowCount; i += 1) {
         indices.push(i);
-        continue;
       }
-      let matched = false;
-      for (let c = 0; c < parsed.headers.length; c += 1) {
-        const val = getCellValue(i, c);
-        if (val.toLowerCase().includes(q)) {
-          matched = true;
-          break;
+    } else {
+      for (let i = 0; i < rowCount; i += 1) {
+        const row = parsed.rows[i];
+        let matched = false;
+        for (let c = 0; c < colCount; c += 1) {
+          const val = hasEdits ? getCellValue(i, c) : (row[c] ?? '');
+          if (val && val.toLowerCase().includes(q)) {
+            matched = true;
+            break;
+          }
         }
+        if (matched) indices.push(i);
       }
-      if (matched) indices.push(i);
     }
 
-    if (sort.col >= 0 && sort.dir) {
+    if (sort.col >= 0 && sort.dir && indices.length > 1) {
       const col = sort.col;
       const mult = sort.dir === 'asc' ? 1 : -1;
       const isNumCol = parsed.numericCols[col];
 
-      indices.sort((aIdx, bIdx) => {
-        const av = getCellValue(aIdx, col).trim();
-        const bv = getCellValue(bIdx, col).trim();
-        if (!av && !bv) return 0;
-        if (!av) return 1;
-        if (!bv) return -1;
-
-        if (isNumCol) {
-          const an = parseNumericValue(av);
-          const bn = parseNumericValue(bv);
-          if (an !== null && bn !== null) {
-            return (an - bn) * mult;
+      // Pre-extract O(N) sort keys so comparator avoids repeated string/regex parsing
+      if (isNumCol) {
+        const numKeys = new Float64Array(rowCount);
+        const isEmpty = new Uint8Array(rowCount);
+        for (let i = 0; i < indices.length; i += 1) {
+          const idx = indices[i];
+          const raw = (hasEdits ? getCellValue(idx, col) : (parsed.rows[idx]?.[col] ?? '')).trim();
+          if (!raw) {
+            isEmpty[idx] = 1;
+            numKeys[idx] = NaN;
+          } else {
+            const n = parseNumericValue(raw);
+            numKeys[idx] = n === null ? NaN : n;
           }
         }
-        return av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' }) * mult;
-      });
+        indices.sort((aIdx, bIdx) => {
+          const aEmp = isEmpty[aIdx];
+          const bEmp = isEmpty[bIdx];
+          if (aEmp && bEmp) return 0;
+          if (aEmp) return 1;
+          if (bEmp) return -1;
+          const an = numKeys[aIdx];
+          const bn = numKeys[bIdx];
+          const aValid = !Number.isNaN(an);
+          const bValid = !Number.isNaN(bn);
+          if (aValid && bValid) return (an - bn) * mult;
+          const av = (hasEdits ? getCellValue(aIdx, col) : (parsed.rows[aIdx]?.[col] ?? '')).trim();
+          const bv = (hasEdits ? getCellValue(bIdx, col) : (parsed.rows[bIdx]?.[col] ?? '')).trim();
+          return TEXT_COLLATOR.compare(av, bv) * mult;
+        });
+      } else {
+        const strKeys = new Array<string>(rowCount);
+        for (let i = 0; i < indices.length; i += 1) {
+          const idx = indices[i];
+          strKeys[idx] = (
+            hasEdits ? getCellValue(idx, col) : (parsed.rows[idx]?.[col] ?? '')
+          ).trim();
+        }
+        indices.sort((aIdx, bIdx) => {
+          const av = strKeys[aIdx];
+          const bv = strKeys[bIdx];
+          if (!av && !bv) return 0;
+          if (!av) return 1;
+          if (!bv) return -1;
+          return TEXT_COLLATOR.compare(av, bv) * mult;
+        });
+      }
     }
 
     return indices;
-  }, [parsed.rows.length, parsed.headers.length, parsed.numericCols, query, sort, getCellValue]);
+  }, [parsed.rows, parsed.headers.length, parsed.numericCols, deferredQuery, sort, edits.size, getCellValue]);
 
   const rowHeight = compact ? 33 : 43;
 
@@ -741,6 +949,11 @@ export default function CsvViewer({
         </div>
 
         <div className="dv-toolbar-group">
+          {!isXlsx && csvState.isPartial && (
+            <span className="dv-stat-pill" style={{ color: 'var(--accent)' }}>
+              Loading full CSV {csvState.progressPct}% ({formatNumber(csvState.progressRows)} rows)…
+            </span>
+          )}
           <span className="dv-stat-pill">
             {query.trim()
               ? `${formatNumber(filteredAndSortedIndices.length)} / ${formatNumber(parsed.rows.length)} rows`
@@ -785,7 +998,7 @@ export default function CsvViewer({
               <FormatEncodingControls
                 kind={tab.kind}
                 encoding={tab.encoding}
-                detectedEncoding={decoded.encoding}
+                detectedEncoding={csvState.encodingLabel}
                 onChangeKind={(k) => onChangeKind(tab.id, k)}
                 onChangeEncoding={(enc) => onChangeEncoding(tab.id, enc)}
               />
@@ -794,9 +1007,9 @@ export default function CsvViewer({
         </div>
       </div>
 
-      {xlsxError && (
+      {(xlsxError || csvState.error) && (
         <div className="dv-banner-error">
-          <span>{xlsxError}</span>
+          <span>{xlsxError || csvState.error}</span>
         </div>
       )}
 
@@ -831,10 +1044,10 @@ export default function CsvViewer({
         </div>
       )}
 
-      {xlsxLoading ? (
+      {xlsxLoading || (!isXlsx && csvState.loading) ? (
         <div className="dv-state-box">
           <div className="dv-spinner" />
-          <span>Parsing spreadsheet…</span>
+          <span>{isXlsx ? 'Parsing spreadsheet…' : 'Streaming CSV…'}</span>
         </div>
       ) : parsed.headers.length === 0 ? (
         <div className="dv-state-box">

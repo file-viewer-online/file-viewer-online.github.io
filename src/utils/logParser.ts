@@ -20,6 +20,8 @@ export interface ParsedLog {
 const TIMESTAMP_REGEX =
   /^(\[?\d{4}[-/]\d{2}[-/]\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d{3,6})?(?:Z|[+-]\d{2}:?\d{2})?\]?|\d{2}:\d{2}:\d{2}(?:[.,]\d{3,6})?)\s+/;
 
+const JSON_LEVEL_REGEX = /"(?:level|severity|lvl)"\s*:\s*"(FATAL|CRITICAL|PANIC|ERROR|ERR|SEVERE|WARN|WARNING|INFO|NOTICE|DEBUG|TRACE)"/i;
+
 const LEVEL_PATTERNS: Array<{ level: LogLevel; regex: RegExp }> = [
   { level: 'FATAL', regex: /\b(FATAL|CRITICAL|PANIC)\b/i },
   { level: 'ERROR', regex: /\b(ERROR|ERR|SEVERE|EXCEPTION)\b/i },
@@ -37,7 +39,34 @@ function isStackContinuation(line: string): boolean {
   );
 }
 
-function tryExtractJson(text: string): unknown | null {
+function mapLevelToken(token: string): LogLevel | null {
+  const upper = token.toUpperCase();
+  if (upper === 'FATAL' || upper === 'CRITICAL' || upper === 'PANIC') return 'FATAL';
+  if (upper === 'ERROR' || upper === 'ERR' || upper === 'SEVERE') return 'ERROR';
+  if (upper === 'WARN' || upper === 'WARNING') return 'WARN';
+  if (upper === 'INFO' || upper === 'NOTICE') return 'INFO';
+  if (upper === 'DEBUG') return 'DEBUG';
+  if (upper === 'TRACE') return 'TRACE';
+  return null;
+}
+
+function looksLikeJsonBody(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < 2) return false;
+  const last = trimmed.charCodeAt(trimmed.length - 1);
+  if (last === 125 /* } */) {
+    const first = trimmed.charCodeAt(0);
+    if (first === 123 /* { */) return trimmed.includes(':');
+    const braceIdx = trimmed.indexOf('{');
+    return braceIdx > 0 && trimmed.indexOf(':', braceIdx) > braceIdx;
+  }
+  if (last === 93 /* ] */ && trimmed.charCodeAt(0) === 91 /* [ */) {
+    return trimmed.length > 2;
+  }
+  return false;
+}
+
+export function extractLogJson(text: string): unknown | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
 
@@ -54,9 +83,8 @@ function tryExtractJson(text: string): unknown | null {
 
   const braceIdx = trimmed.indexOf('{');
   if (braceIdx > 0 && trimmed.endsWith('}')) {
-    const slice = trimmed.slice(braceIdx);
     try {
-      return JSON.parse(slice);
+      return JSON.parse(trimmed.slice(braceIdx));
     } catch {
       return null;
     }
@@ -65,24 +93,8 @@ function tryExtractJson(text: string): unknown | null {
   return null;
 }
 
-function detectLevelFromJson(obj: unknown): LogLevel | null {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
-  const record = obj as Record<string, unknown>;
-  const rawLevel = record.level ?? record.severity ?? record.lvl;
-  if (typeof rawLevel !== 'string') return null;
-  const upper = rawLevel.toUpperCase();
-  if (upper === 'FATAL' || upper === 'CRITICAL') return 'FATAL';
-  if (upper === 'ERROR' || upper === 'ERR') return 'ERROR';
-  if (upper === 'WARN' || upper === 'WARNING') return 'WARN';
-  if (upper === 'INFO') return 'INFO';
-  if (upper === 'DEBUG') return 'DEBUG';
-  if (upper === 'TRACE') return 'TRACE';
-  return null;
-}
-
 export function parseLogText(text: string): ParsedLog {
   const lines = text.split(/\r?\n/);
-  // Trim single trailing empty newline
   if (lines.length > 1 && lines[lines.length - 1] === '') {
     lines.pop();
   }
@@ -97,7 +109,7 @@ export function parseLogText(text: string): ParsedLog {
     OTHER: 0,
   };
 
-  const entries: LogEntry[] = [];
+  const entries: LogEntry[] = new Array(lines.length);
   const errorIndices: number[] = [];
   let prevLevel: LogLevel = 'OTHER';
 
@@ -107,20 +119,28 @@ export function parseLogText(text: string): ParsedLog {
 
     let timestamp = '';
     let rest = raw;
-    const tsMatch = raw.match(TIMESTAMP_REGEX);
+    const tsMatch = TIMESTAMP_REGEX.exec(raw);
     if (tsMatch) {
       timestamp = tsMatch[1];
       rest = raw.slice(tsMatch[0].length);
     }
 
-    const jsonPayload = tryExtractJson(rest);
-    let level: LogLevel | null = detectLevelFromJson(jsonPayload);
+    // Fast heuristic check without synchronous JSON.parse per line (parsed lazily on expand)
+    const hasJson = looksLikeJsonBody(rest);
+    let level: LogLevel | null = null;
+
+    if (hasJson) {
+      const jm = JSON_LEVEL_REGEX.exec(rest);
+      if (jm) {
+        level = mapLevelToken(jm[1]);
+      }
+    }
 
     if (!level) {
-      const scanWindow = rest.slice(0, 140);
-      for (const pat of LEVEL_PATTERNS) {
-        if (pat.regex.test(scanWindow)) {
-          level = pat.level;
+      const scanWindow = rest.length > 140 ? rest.slice(0, 140) : rest;
+      for (let p = 0; p < LEVEL_PATTERNS.length; p += 1) {
+        if (LEVEL_PATTERNS[p].regex.test(scanWindow)) {
+          level = LEVEL_PATTERNS[p].level;
           break;
         }
       }
@@ -140,20 +160,20 @@ export function parseLogText(text: string): ParsedLog {
       counts[level] += 1;
       prevLevel = level;
       if (level === 'ERROR' || level === 'FATAL') {
-        errorIndices.push(entries.length);
+        errorIndices.push(i);
       }
     }
 
-    entries.push({
+    entries[i] = {
       lineNumber,
       raw,
       level,
       isContinuation,
       timestamp,
       body: rest,
-      jsonPayload,
-      hasJson: jsonPayload !== null,
-    });
+      jsonPayload: null,
+      hasJson,
+    };
   }
 
   return { entries, counts, errorIndices };

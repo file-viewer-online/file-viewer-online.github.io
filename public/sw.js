@@ -1,10 +1,12 @@
-const CACHE_NAME = 'fvo-v7';
+const SHELL_CACHE = 'fvo-shell-v8';
+const ASSETS_CACHE = 'fvo-assets-v8';
+const MAX_CACHED_ASSETS = 140;
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(['./', './index.html', './favicon.svg', './manifest.webmanifest']).catch(() => {})
+    caches.open(SHELL_CACHE).then((cache) =>
+      cache.addAll(['./favicon.svg', './manifest.webmanifest']).catch(() => {})
     )
   );
 });
@@ -14,11 +16,23 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+        Promise.all(
+          keys
+            .filter((key) => key !== SHELL_CACHE && key !== ASSETS_CACHE)
+            .map((key) => caches.delete(key))
+        )
       )
       .then(() => self.clients.claim())
   );
 });
+
+async function trimCache(cacheName, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  if (keys.length > maxEntries) {
+    await Promise.all(keys.slice(0, keys.length - maxEntries).map((k) => cache.delete(k)));
+  }
+}
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -27,32 +41,54 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (url.pathname.includes('/assets/')) {
+  // Navigation requests: always try fresh network first so index.html matches live chunk hashes
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html')) {
     event.respondWith(
-      caches.match(request).then(
-        (cached) =>
-          cached ||
-          fetch(request).then((res) => {
-            if (res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return res;
-          })
-      )
+      fetch(new Request(request, { cache: 'no-cache' }))
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put('./index.html', copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match('./index.html').then((cached) => cached || Response.error()))
     );
     return;
   }
 
+  // Immutable hashed assets & local WASM decoders: cache-first, never cache HTML error pages
+  if (url.pathname.includes('/assets/') || url.pathname.includes('/draco/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((res) => {
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && res.type === 'basic' && !ct.includes('text/html')) {
+            const copy = res.clone();
+            caches
+              .open(ASSETS_CACHE)
+              .then((cache) => cache.put(request, copy))
+              .then(() => trimCache(ASSETS_CACHE, MAX_CACHED_ASSETS))
+              .catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // Other same-origin static files: network-first with cache fallback
   event.respondWith(
     fetch(request)
       .then((res) => {
-        if (res.ok) {
+        if (res.ok && res.type === 'basic') {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
         }
         return res;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('./index.html')))
+      .catch(() => caches.match(request).then((cached) => cached || Response.error()))
   );
 });

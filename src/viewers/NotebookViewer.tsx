@@ -1,3 +1,6 @@
+import '../styles/viewer-chrome.css';
+import '../styles/document.css';
+import '../styles/media.css';
 import DOMPurify from 'dompurify';
 import 'katex/dist/katex.min.css';
 import {

@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/log.css';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
@@ -9,14 +11,14 @@ import {
   WrapText,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { decodeBuffer } from '../utils/encoding';
 import { formatNumber } from '../utils/formatBytes';
 import { escapeRegExp, highlightMatches } from '../utils/highlightText';
-import { type LogLevel, parseLogText } from '../utils/logParser';
+import { extractLogJson, type LogLevel, parseLogText } from '../utils/logParser';
 
 const LEVEL_ORDER: LogLevel[] = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE', 'OTHER'];
 
@@ -30,6 +32,7 @@ export default function LogViewer({
   searchInputRef,
 }: ViewerProps) {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [searchMode, setSearchMode] = useState<SearchMode>('filter');
   const [useRegex, setUseRegex] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -57,7 +60,7 @@ export default function LogViewer({
   }, [tab.id]);
 
   const regexCheck = useMemo(() => {
-    const q = query.trim();
+    const q = deferredQuery.trim();
     if (!q) return { regex: null as RegExp | null, error: null as string | null };
     try {
       const flags = caseSensitive ? '' : 'i';
@@ -69,28 +72,29 @@ export default function LogViewer({
         error: err instanceof Error ? err.message : 'Invalid regular expression',
       };
     }
-  }, [query, useRegex, caseSensitive]);
+  }, [deferredQuery, useRegex, caseSensitive]);
 
   const entryMatchesQuery = useMemo(() => {
-    const q = query.trim();
+    const q = deferredQuery.trim();
+    const qLower = q.toLowerCase();
     return (raw: string) => {
       if (!q) return false;
       if (regexCheck.regex) return regexCheck.regex.test(raw);
-      return caseSensitive ? raw.includes(q) : raw.toLowerCase().includes(q.toLowerCase());
+      return caseSensitive ? raw.includes(q) : raw.toLowerCase().includes(qLower);
     };
-  }, [query, regexCheck.regex, caseSensitive]);
+  }, [deferredQuery, regexCheck.regex, caseSensitive]);
 
   const filteredEntries = useMemo(() => {
-    const q = query.trim();
+    const q = deferredQuery.trim();
     return parsed.entries.filter((entry) => {
       if (!enabledLevels.has(entry.level)) return false;
       if (!q || searchMode === 'find') return true;
       return entryMatchesQuery(entry.raw);
     });
-  }, [parsed.entries, enabledLevels, query, searchMode, entryMatchesQuery]);
+  }, [parsed.entries, enabledLevels, deferredQuery, searchMode, entryMatchesQuery]);
 
   const findMatchPositions = useMemo(() => {
-    const q = query.trim();
+    const q = deferredQuery.trim();
     if (!q || searchMode !== 'find') return [];
     const pos: number[] = [];
     for (let i = 0; i < filteredEntries.length; i += 1) {
@@ -99,7 +103,7 @@ export default function LogViewer({
       }
     }
     return pos;
-  }, [query, searchMode, filteredEntries, entryMatchesQuery]);
+  }, [deferredQuery, searchMode, filteredEntries, entryMatchesQuery]);
 
   const safeFindIdx =
     findMatchPositions.length > 0 ? Math.min(activeFindIdx, findMatchPositions.length - 1) : 0;
@@ -527,11 +531,14 @@ export default function LogViewer({
                     </div>
                   </div>
 
-                  {entry.hasJson && isJsonExpanded && (
-                    <pre className="dv-log-json-drawer">
-                      {JSON.stringify(entry.jsonPayload, null, 2)}
-                    </pre>
-                  )}
+                  {entry.hasJson && isJsonExpanded && (() => {
+                    const payload = entry.jsonPayload ?? extractLogJson(entry.body);
+                    return (
+                      <pre className="dv-log-json-drawer">
+                        {payload !== null ? JSON.stringify(payload, null, 2) : entry.body}
+                      </pre>
+                    );
+                  })()}
                 </div>
               );
             })}

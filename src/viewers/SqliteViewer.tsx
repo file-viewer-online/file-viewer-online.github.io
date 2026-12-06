@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/media.css';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,

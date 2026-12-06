@@ -1,3 +1,4 @@
+import '../styles/viewer-chrome.css';
 import { X } from 'lucide-react';
 import { useEffect } from 'react';
 

@@ -279,6 +279,8 @@ const ZERO_COPY_EXTS = new Set([
   'gltf',
   'ply',
   'fbx',
+  'csv',
+  'tsv',
 ]);
 
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);

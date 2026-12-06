@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/media.css';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Code2, Copy, Download, FileText, List, RotateCcw, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';

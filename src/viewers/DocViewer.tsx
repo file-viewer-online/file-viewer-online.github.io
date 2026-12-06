@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/document.css';
 import { renderAsync } from 'docx-preview';
 import {
   ArrowDown,

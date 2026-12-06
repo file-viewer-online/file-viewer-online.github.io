@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/document.css';
 import { Calendar, Code2, Copy, Download, ExternalLink, Eye, Mail, Search, User, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';

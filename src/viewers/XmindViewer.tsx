@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/media.css';
 import {
   ArrowDown,
   ArrowUp,

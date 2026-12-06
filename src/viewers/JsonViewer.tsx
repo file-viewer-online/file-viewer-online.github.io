@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/json.css';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
@@ -12,7 +14,7 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
@@ -251,6 +253,7 @@ export default function JsonViewer({
 }: ViewerProps) {
   const [mode, setMode] = useState<JsonMode>('tree');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [expandDepth, setExpandDepth] = useState(3);
   const [overrides, setOverrides] = useState<Map<string, boolean>>(() => new Map());
@@ -270,12 +273,12 @@ export default function JsonViewer({
 
   useEffect(() => {
     setOverrides(new Map());
-    setExpandDepth(3);
+    setExpandDepth(tab.size > 1_000_000 ? 2 : 3);
     setSelectedNode(null);
     setQuery('');
     setActiveMatchIdx(0);
     setMode('tree');
-  }, [tab.id]);
+  }, [tab.id, tab.size]);
 
   useEffect(() => {
     if (!downloadOpen) return;
@@ -297,23 +300,40 @@ export default function JsonViewer({
 
   const stats = useMemo(() => {
     if (parsed.kind === 'error') return null;
+    if (tab.size > 4_000_000) {
+      return {
+        nodes: Array.isArray(parsed.value)
+          ? parsed.value.length
+          : parsed.value && typeof parsed.value === 'object'
+          ? Object.keys(parsed.value as Record<string, unknown>).length
+          : 1,
+        maxDepth: 2,
+      };
+    }
     return countStats(parsed.value);
-  }, [parsed]);
+  }, [parsed, tab.size]);
 
-  const prettyText = useMemo(() => {
+  const getPrettyJson = useCallback(() => {
     if (parsed.kind === 'error') return decoded.text;
     return JSON.stringify(parsed.value, null, 2);
   }, [parsed, decoded.text]);
 
-  const tableData = useMemo(() => {
+  const prettyText = useMemo(() => {
+    if (mode !== 'code') return '';
+    return getPrettyJson();
+  }, [mode, getPrettyJson]);
+
+  const tableColumns = useMemo(() => {
     if (parsed.kind === 'error' || !Array.isArray(parsed.value) || parsed.value.length === 0) {
       return null;
     }
     const items = parsed.value;
-    const sample = items.slice(0, 200);
-    const objCount = sample.filter(
-      (item) => item !== null && typeof item === 'object' && !Array.isArray(item)
-    ).length;
+    const sample = items.slice(0, 100);
+    let objCount = 0;
+    for (let i = 0; i < sample.length; i += 1) {
+      const item = sample[i];
+      if (item !== null && typeof item === 'object' && !Array.isArray(item)) objCount += 1;
+    }
     if (objCount === 0 || objCount < sample.length * 0.5) return null;
 
     const colSet = new Set<string>();
@@ -327,25 +347,33 @@ export default function JsonViewer({
       if (colSet.size >= 100) break;
     }
     const columns = Array.from(colSet);
-    if (columns.length === 0) return null;
-
-    const rows = items.map((item) => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {
-        return columns.map((_, idx) => (idx === 0 ? formatCellValue(item) : ''));
-      }
-      const rec = item as Record<string, unknown>;
-      return columns.map((col) => formatCellValue(rec[col]));
-    });
-
-    return { columns, rows };
+    return columns.length > 0 ? columns : null;
   }, [parsed]);
 
-  const queryLower = query.trim().toLowerCase();
+  const buildTableRows = useCallback(() => {
+    if (!tableColumns || !Array.isArray(parsed.value)) return null;
+    const items = parsed.value;
+    const rows = items.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return tableColumns.map((_, idx) => (idx === 0 ? formatCellValue(item) : ''));
+      }
+      const rec = item as Record<string, unknown>;
+      return tableColumns.map((col) => formatCellValue(rec[col]));
+    });
+    return { columns: tableColumns, rows };
+  }, [tableColumns, parsed.value]);
+
+  const tableData = useMemo(() => {
+    if (mode !== 'table') return null;
+    return buildTableRows();
+  }, [mode, buildTableRows]);
+
+  const queryLower = deferredQuery.trim().toLowerCase();
 
   const expandAncestors = useMemo(() => {
-    if (!queryLower || parsed.kind === 'error') return new Set<string>();
+    if (!queryLower || parsed.kind === 'error' || mode !== 'tree') return new Set<string>();
     return collectMatchedAncestors(parsed.value, queryLower);
-  }, [parsed.kind, parsed.value, queryLower]);
+  }, [parsed.kind, parsed.value, queryLower, mode]);
 
   const flattened = useMemo(() => {
     if (parsed.kind === 'error' || mode !== 'tree') {
@@ -426,16 +454,19 @@ export default function JsonViewer({
     setDownloadOpen(false);
     const base = stripExtension(tab.name);
     if (fmt === 'pretty') {
-      downloadBlob(prettyText, `${base}.pretty.json`, 'application/json;charset=utf-8');
+      downloadBlob(getPrettyJson(), `${base}.pretty.json`, 'application/json;charset=utf-8');
       onNotify('Downloaded formatted JSON');
     } else if (fmt === 'min') {
       const minified = parsed.kind === 'error' ? decoded.text : JSON.stringify(parsed.value);
       downloadBlob(minified, `${base}.min.json`, 'application/json;charset=utf-8');
       onNotify('Downloaded minified JSON');
-    } else if (tableData) {
-      const csv = serializeDelimited([tableData.columns, ...tableData.rows], ',');
-      downloadBlob(csv, `${base}.csv`, 'text/csv;charset=utf-8');
-      onNotify(`Downloaded ${formatNumber(tableData.rows.length)} rows as CSV`);
+    } else {
+      const built = tableData ?? buildTableRows();
+      if (built) {
+        const csv = serializeDelimited([built.columns, ...built.rows], ',');
+        downloadBlob(csv, `${base}.csv`, 'text/csv;charset=utf-8');
+        onNotify(`Downloaded ${formatNumber(built.rows.length)} rows as CSV`);
+      }
     }
   };
 
@@ -457,7 +488,7 @@ export default function JsonViewer({
               <ListTree size={13} />
               <span>Tree</span>
             </button>
-            {tableData && (
+            {tableColumns && (
               <button
                 type="button"
                 role="tab"
@@ -579,7 +610,7 @@ export default function JsonViewer({
           <button
             type="button"
             className="dv-btn"
-            onClick={() => copyText(prettyText, 'Copied formatted JSON')}
+            onClick={() => copyText(getPrettyJson(), 'Copied formatted JSON')}
           >
             <Copy size={13} />
             <span>Copy</span>
@@ -605,7 +636,7 @@ export default function JsonViewer({
                 <button type="button" role="menuitem" onClick={() => exportJson('min')}>
                   Download minified JSON
                 </button>
-                {tableData && (
+                {tableColumns && (
                   <button type="button" role="menuitem" onClick={() => exportJson('csv')}>
                     Download as CSV
                   </button>

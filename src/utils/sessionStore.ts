@@ -5,8 +5,8 @@ const DB_NAME = 'fvo-db';
 const STORE_NAME = 'session';
 const SESSION_KEY = 'workspace-v1';
 
-const MAX_SINGLE_TAB_BYTES = 15 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 30 * 1024 * 1024;
+const MAX_SINGLE_TAB_BYTES = 8 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 
 export interface PersistedSession {
   tabs: OpenFileTab[];
@@ -72,15 +72,29 @@ export async function loadPersistedSession(): Promise<PersistedSession | null> {
 }
 
 let saveTimer: number | null = null;
+let saveIdleId: number | null = null;
 
 export function savePersistedSession(tabs: OpenFileTab[], activeTabId: string | null): void {
   if (saveTimer !== null) {
     window.clearTimeout(saveTimer);
-  }
-  saveTimer = window.setTimeout(() => {
     saveTimer = null;
+  }
+  if (saveIdleId !== null && typeof window.cancelIdleCallback === 'function') {
+    window.cancelIdleCallback(saveIdleId);
+    saveIdleId = null;
+  }
+
+  const run = () => {
+    saveTimer = null;
+    saveIdleId = null;
     void writeSessionNow(tabs, activeTabId);
-  }, 250);
+  };
+
+  if (typeof window.requestIdleCallback === 'function') {
+    saveIdleId = window.requestIdleCallback(run, { timeout: 1500 });
+  } else {
+    saveTimer = window.setTimeout(run, 650);
+  }
 }
 
 async function writeSessionNow(tabs: OpenFileTab[], activeTabId: string | null): Promise<void> {

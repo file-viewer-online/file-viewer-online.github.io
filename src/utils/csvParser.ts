@@ -1,4 +1,4 @@
-import Papa from 'papaparse';
+import { fastParseCsvRows, getDelimiterLabel } from './fastCsvScanner';
 
 export interface ParsedCsv {
   headers: string[];
@@ -10,24 +10,10 @@ export interface ParsedCsv {
   warnings: string[];
 }
 
-function getDelimiterLabel(delimiter: string): string {
-  switch (delimiter) {
-    case ',':
-      return 'Comma (,)';
-    case '\t':
-      return 'Tab';
-    case ';':
-      return 'Semicolon (;)';
-    case '|':
-      return 'Pipe (|)';
-    default:
-      return `"${delimiter}"`;
-  }
-}
-
 function visualWidth(str: string): number {
   let w = 0;
-  for (let i = 0; i < str.length; i += 1) {
+  const limit = Math.min(str.length, 80);
+  for (let i = 0; i < limit; i += 1) {
     w += str.charCodeAt(i) > 255 ? 2 : 1;
   }
   return w;
@@ -38,19 +24,25 @@ export function parseNumericValue(raw: string): number | null {
   if (!s) return null;
 
   // Exclude leading-zero IDs like "00123" unless decimal "0.123"
-  if (/^0\d+$/.test(s)) return null;
+  if (s.charCodeAt(0) === 48 && s.length > 1 && s.charCodeAt(1) >= 48 && s.charCodeAt(1) <= 57) {
+    return null;
+  }
 
   let isNegative = false;
-  if (s.startsWith('-')) {
+  const first = s.charCodeAt(0);
+  if (first === 45 /* - */) {
     isNegative = true;
     s = s.slice(1).trim();
-  } else if (s.startsWith('+')) {
+  } else if (first === 43 /* + */) {
     s = s.slice(1).trim();
   }
 
-  // Strip optional leading currency symbol
-  if (/^[$€£¥]/.test(s)) {
-    s = s.slice(1).trim();
+  // Strip optional leading currency symbol ($, €, £, ¥)
+  if (s.length > 0) {
+    const c0 = s.charCodeAt(0);
+    if (c0 === 36 || c0 === 8364 || c0 === 163 || c0 === 165) {
+      s = s.slice(1).trim();
+    }
   }
   if (s.startsWith('-')) {
     isNegative = !isNegative;
@@ -61,8 +53,23 @@ export function parseNumericValue(raw: string): number | null {
     s = s.slice(0, -1).trim();
   }
 
-  const cleaned = s.replace(/,/g, '');
-  if (!/^(\d+(\.\d+)?|\.\d+)$/.test(cleaned)) return null;
+  if (!s) return null;
+  const cleaned = s.includes(',') ? s.replace(/,/g, '') : s;
+  // Fast digit check without allocating regex state on every cell
+  let seenDot = false;
+  let seenDigit = false;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const code = cleaned.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      seenDigit = true;
+    } else if (code === 46 && !seenDot) {
+      seenDot = true;
+    } else {
+      return null;
+    }
+  }
+  if (!seenDigit) return null;
+
   const num = Number(cleaned);
   if (!Number.isFinite(num)) return null;
   return isNegative ? -num : num;
@@ -94,9 +101,12 @@ export function buildTableFromRawRows(
     };
   }
 
+  // Scan row lengths without cloning/padding every row (getCellValue handles short rows safely)
   let maxCols = 0;
-  for (const r of rawRows) {
-    if (r.length > maxCols) maxCols = r.length;
+  const lenScanLimit = rawRows.length;
+  for (let i = 0; i < lenScanLimit; i += 1) {
+    const rLen = rawRows[i].length;
+    if (rLen > maxCols) maxCols = rLen;
   }
   if (maxCols === 0) maxCols = 1;
 
@@ -104,12 +114,7 @@ export function buildTableFromRawRows(
     ? Array.from({ length: maxCols }, (_, i) => rawRows[0]?.[i]?.trim() || `Col ${i + 1}`)
     : Array.from({ length: maxCols }, (_, i) => `Col ${i + 1}`);
 
-  const dataRows = (hasHeaderRow ? rawRows.slice(1) : rawRows).map((r) => {
-    if (r.length === maxCols) return r;
-    const padded = r.slice();
-    while (padded.length < maxCols) padded.push('');
-    return padded;
-  });
+  const dataRows = hasHeaderRow ? rawRows.slice(1) : rawRows;
 
   const sampleLimit = Math.min(dataRows.length, 60);
   const numericCols = Array.from({ length: maxCols }, (_, colIdx) => {
@@ -133,7 +138,8 @@ export function buildTableFromRawRows(
     const checkRows = Math.min(dataRows.length, 40);
     for (let r = 0; r < checkRows; r += 1) {
       const val = dataRows[r][colIdx] ?? '';
-      const firstLine = val.split(/\r?\n/, 1)[0] ?? '';
+      const nlIdx = val.indexOf('\n');
+      const firstLine = nlIdx >= 0 ? val.slice(0, nlIdx) : val;
       const vw = visualWidth(firstLine);
       if (vw > maxVisual) maxVisual = vw;
     }
@@ -152,22 +158,29 @@ export function buildTableFromRawRows(
 }
 
 export function parseCsvText(text: string, hasHeaderRow: boolean): ParsedCsv {
-  const result = Papa.parse<string[]>(text, {
-    skipEmptyLines: 'greedy',
-    delimitersToGuess: [',', '\t', ';', '|'],
-  });
-
-  const rawRows = (result.data ?? []).map((row) =>
-    Array.isArray(row) ? row.map((cell) => (cell == null ? '' : String(cell))) : []
-  );
-
-  const delimiter = result.meta?.delimiter || ',';
-  const delimiterLabel = getDelimiterLabel(delimiter);
-  const warnings = (result.errors ?? []).slice(0, 3).map((e) => e.message);
-
-  return buildTableFromRawRows(rawRows, hasHeaderRow, delimiter, delimiterLabel, warnings);
+  const { rows, delimiter, delimiterLabel } = fastParseCsvRows(text);
+  return buildTableFromRawRows(rows, hasHeaderRow, delimiter, delimiterLabel, []);
 }
 
 export function serializeDelimited(rows: string[][], delimiter: string): string {
-  return Papa.unparse(rows, { delimiter });
+  const out = new Array<string>(rows.length);
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r];
+    const cells = new Array<string>(row.length);
+    for (let c = 0; c < row.length; c += 1) {
+      const cell = row[c] ?? '';
+      if (
+        cell.includes(delimiter) ||
+        cell.includes('"') ||
+        cell.includes('\n') ||
+        cell.includes('\r')
+      ) {
+        cells[c] = `"${cell.replace(/"/g, '""')}"`;
+      } else {
+        cells[c] = cell;
+      }
+    }
+    out[r] = cells.join(delimiter);
+  }
+  return out.join('\r\n');
 }

@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/media.css';
 import { Code2, Copy, Download, Moon, Sun, Type } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ViewerProps } from '../types';

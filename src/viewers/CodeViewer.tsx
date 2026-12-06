@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/document.css';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
@@ -13,7 +15,7 @@ import {
   WrapText,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob } from '../utils/clipboard';
@@ -134,6 +136,7 @@ export default function CodeViewer({
   } | null>(null);
 
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [wrapLines, setWrapLines] = useState(false);
 
@@ -162,12 +165,15 @@ export default function CodeViewer({
     return split;
   }, [decoded.text]);
 
-  const symbols = useMemo(() => extractCodeSymbols(rawLines, language), [rawLines, language]);
+  const symbols = useMemo(() => {
+    if (decoded.text.length > 600_000) return [];
+    return extractCodeSymbols(rawLines, language);
+  }, [rawLines, language, decoded.text.length]);
 
   const highlightedLines = useMemo(() => {
     if (
       viewMode === 'preview' ||
-      query.trim() ||
+      deferredQuery.trim() ||
       language === 'plaintext' ||
       decoded.text.length > HIGHLIGHT_CHAR_LIMIT ||
       !hljs.getLanguage(language)
@@ -180,10 +186,10 @@ export default function CodeViewer({
     } catch {
       return null;
     }
-  }, [decoded.text, language, query, viewMode]);
+  }, [decoded.text, language, deferredQuery, viewMode]);
 
   const matchLineIndices = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     if (!q) return [];
     const hits: number[] = [];
     for (let i = 0; i < rawLines.length; i += 1) {
@@ -192,7 +198,7 @@ export default function CodeViewer({
       }
     }
     return hits;
-  }, [rawLines, query]);
+  }, [rawLines, deferredQuery]);
 
   const safeMatchIdx =
     matchLineIndices.length > 0 ? Math.min(activeMatchIdx, matchLineIndices.length - 1) : 0;

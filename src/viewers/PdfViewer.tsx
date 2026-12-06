@@ -1,3 +1,5 @@
+import '../styles/viewer-chrome.css';
+import '../styles/media.css';
 import { Download, ExternalLink, Printer } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ViewerProps } from '../types';
@@ -17,22 +19,40 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
     setBlobUrl(url);
     setPageCount(null);
 
-    if (blob.size <= 15 * 1024 * 1024) {
-      blob
-        .arrayBuffer()
-        .then((buf) => {
-          if (cancelled) return;
-          const text = new TextDecoder('latin1').decode(new Uint8Array(buf));
-          const matches = text.match(/\/Type\s*\/Page\b(?!s)/g);
-          if (matches && matches.length > 0) {
-            setPageCount(matches.length);
-          }
-        })
-        .catch(() => {});
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+
+    if (blob.size <= 2 * 1024 * 1024) {
+      const scanPages = () => {
+        if (cancelled) return;
+        blob
+          .arrayBuffer()
+          .then((buf) => {
+            if (cancelled) return;
+            const text = new TextDecoder('latin1').decode(new Uint8Array(buf));
+            const matches = text.match(/\/Type\s*\/Page\b(?!s)/g);
+            if (matches && matches.length > 0) {
+              setPageCount(matches.length);
+            }
+          })
+          .catch(() => {});
+      };
+
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(scanPages, { timeout: 1200 });
+      } else {
+        timerId = window.setTimeout(scanPages, 200);
+      }
     }
 
     return () => {
       cancelled = true;
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
       URL.revokeObjectURL(url);
     };
   }, [tab.id, tab.buffer, tab.blob, tab.size]);
