@@ -6,16 +6,49 @@ interface ShortcutsModalProps {
   onClose: () => void;
 }
 
-const SHORTCUTS: Array<{ label: string; keys: string[] }> = [
-  { label: 'Command palette', keys: ['⌘ / Ctrl', 'K'] },
-  { label: 'Open local files', keys: ['⌘ / Ctrl', 'O'] },
-  { label: 'Open text or file from clipboard', keys: ['⌘ / Ctrl', 'V'] },
-  { label: 'Focus search in active viewer', keys: ['/'] },
-  { label: 'Jump to next / previous match', keys: ['Enter', 'Shift+Enter'] },
-  { label: 'Previous / next open tab', keys: ['Alt', '[ / ]'] },
-  { label: 'Edit CSV / Excel cell', keys: ['Double-click', 'Enter'] },
-  { label: 'Undo last cell edit', keys: ['⌘ / Ctrl', 'Z'] },
-  { label: 'Show this shortcuts guide', keys: ['?'] },
+const SHORTCUT_GROUPS: Array<{
+  title: string;
+  items: Array<{ label: string; keys: string[] }>;
+}> = [
+  {
+    title: 'Global & Navigation',
+    items: [
+      { label: 'Command palette & extra samples', keys: ['⌘ / Ctrl', 'K'] },
+      { label: 'Open local files', keys: ['⌘ / Ctrl', 'O'] },
+      { label: 'Paste text or file from clipboard', keys: ['⌘ / Ctrl', 'V'] },
+      { label: 'Focus search in active viewer', keys: ['/'] },
+      { label: 'Jump to next / previous match', keys: ['Enter', 'Shift+Enter'] },
+      { label: 'Previous / next open tab', keys: ['Alt', '[ / ]'] },
+      { label: 'Show this shortcuts guide', keys: ['?'] },
+    ],
+  },
+  {
+    title: 'Tables, Code & Notebooks',
+    items: [
+      { label: 'Edit CSV / Excel cell & undo', keys: ['Double-click', '⌘/Ctrl+Z'] },
+      { label: 'Go to line in Code view', keys: ['⌘ / Ctrl', 'G'] },
+      { label: 'Select line range in Code view', keys: ['Shift', 'Click line #'] },
+      { label: 'Step next / previous Notebook cell', keys: ['J / K'] },
+    ],
+  },
+  {
+    title: 'Images, RAW, PSD & 3D Models',
+    items: [
+      { label: 'Zoom in / out / Fit / 100%', keys: ['+', '-', '0', '1'] },
+      { label: 'Rotate image / Toggle Info / Eyedropper', keys: ['R', 'I', 'C'] },
+      { label: 'Switch multi-page TIFF frames', keys: ['[ / ]'] },
+      { label: '3D CAD views (Iso, Front, Top, Right, Left, Back)', keys: ['1 – 6', 'R'] },
+    ],
+  },
+  {
+    title: 'Mind Maps, Slides, Books & Media',
+    items: [
+      { label: 'Navigate XMind topics / collapse / Fit', keys: ['Arrows', 'Space', 'F'] },
+      { label: 'Copy selected XMind branch Markdown', keys: ['C'] },
+      { label: 'Next / previous slide or EPUB chapter', keys: ['← / →'] },
+      { label: 'Video play/pause, ±5s, frame-step, mute', keys: ['Space', '←/→', ', / .', 'M'] },
+    ],
+  },
 ];
 
 export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
@@ -41,7 +74,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       aria-label="Keyboard shortcuts"
       onClick={onClose}
     >
-      <div className="dv-cmdk-card" onClick={(e) => e.stopPropagation()}>
+      <div className="dv-cmdk-card dv-shortcuts-card" onClick={(e) => e.stopPropagation()}>
         <div
           className="dv-cmdk-input-row"
           style={{ justifyContent: 'space-between', color: 'var(--text-primary)' }}
@@ -58,16 +91,21 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         </div>
 
         <div className="dv-shortcuts-grid">
-          {SHORTCUTS.map((item) => (
-            <div key={item.label} className="dv-shortcut-row">
-              <span>{item.label}</span>
-              <span className="dv-shortcut-keys">
-                {item.keys.map((k) => (
-                  <kbd key={k} className="dv-kbd-chip">
-                    {k}
-                  </kbd>
-                ))}
-              </span>
+          {SHORTCUT_GROUPS.map((group) => (
+            <div key={group.title} className="dv-shortcut-group">
+              <div className="dv-shortcut-group-title">{group.title}</div>
+              {group.items.map((item) => (
+                <div key={item.label} className="dv-shortcut-row">
+                  <span>{item.label}</span>
+                  <span className="dv-shortcut-keys">
+                    {item.keys.map((k) => (
+                      <kbd key={k} className="dv-kbd-chip">
+                        {k}
+                      </kbd>
+                    ))}
+                  </span>
+                </div>
+              ))}
             </div>
           ))}
         </div>

@@ -1,9 +1,15 @@
 import {
   ArrowDown,
   ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
   Copy,
+  Download,
   List,
+  Maximize,
   Printer,
+  Rows3,
   Search,
   StickyNote,
   X,
@@ -11,7 +17,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TocSidebar } from '../components/TocSidebar';
 import type { TocHeading, ViewerProps } from '../types';
-import { copyToClipboard } from '../utils/clipboard';
+import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/domSearch';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 import { parsePptxBuffer, type PptxSlide } from '../utils/pptxParser';
@@ -20,6 +26,8 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
   const [slides, setSlides] = useState<PptxSlide[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'deck' | 'scroll'>('deck');
+  const [deckIdx, setDeckIdx] = useState(0);
   const [showOutline, setShowOutline] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > 900 : true
   );
@@ -46,6 +54,7 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
     setLoading(true);
     setError(null);
     setSlides([]);
+    setDeckIdx(0);
 
     parsePptxBuffer(tab.buffer)
       .then((res) => {
@@ -92,7 +101,7 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
     if (marks.length > 0) {
       focusDomMatch(marks, 0);
     }
-  }, [query, loading, slides, showNotes]);
+  }, [query, loading, slides, showNotes, viewMode, deckIdx]);
 
   useEffect(() => {
     if (marksRef.current.length > 0) {
@@ -100,6 +109,36 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
       focusDomMatch(marksRef.current, idx);
     }
   }, [activeMatchIdx]);
+
+  // Arrow/Space slide navigation in Deck mode
+  useEffect(() => {
+    if (viewMode !== 'deck' || slides.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'ArrowRight' || e.key === ' ') {
+        e.preventDefault();
+        setDeckIdx((i) => {
+          const next = Math.min(slides.length - 1, i + 1);
+          setActiveSlideId(slides[next] ? `slide-${slides[next].number}` : null);
+          return next;
+        });
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setDeckIdx((i) => {
+          const prev = Math.max(0, i - 1);
+          setActiveSlideId(slides[prev] ? `slide-${slides[prev].number}` : null);
+          return prev;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [viewMode, slides]);
 
   const hasAnyNotes = useMemo(() => slides.some((s) => s.notes.length > 0), [slides]);
 
@@ -122,30 +161,144 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
 
   const handleSelectSlide = (id: string) => {
     setActiveSlideId(id);
+    const num = Number(id.replace('slide-', ''));
+    const idx = slides.findIndex((s) => s.number === num);
+    if (idx >= 0) setDeckIdx(idx);
+
     if (window.innerWidth <= 900) {
       setShowOutline(false);
     }
-    const target = scrollRef.current?.querySelector(`#${CSS.escape(id)}`);
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (viewMode === 'scroll') {
+      const target = scrollRef.current?.querySelector(`#${CSS.escape(id)}`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   };
 
-  const handleCopyText = () => {
-    const out = slides
+  const buildPlainText = () =>
+    slides
       .map((s) => {
-        const body = s.blocks
-          .flatMap((b) => b.paragraphs.map((p) => p.text))
-          .join('\n');
+        const body = s.blocks.flatMap((b) => b.paragraphs.map((p) => p.text)).join('\n');
         const notesText = s.notes.length ? `\n[Notes]\n${s.notes.join('\n')}` : '';
         return `--- Slide ${s.number}: ${s.title} ---\n${body}${notesText}`;
       })
       .join('\n\n');
 
-    void copyToClipboard(out).then((ok) =>
+  const handleCopyText = () => {
+    void copyToClipboard(buildPlainText()).then((ok) =>
       onNotify(ok ? 'Copied slide text' : 'Failed to copy text', ok ? 'info' : 'warn')
     );
   };
+
+  const handleExportMd = () => {
+    const md = slides
+      .map((s) => {
+        const lines: string[] = [`## Slide ${s.number}: ${s.title}`];
+        for (const b of s.blocks) {
+          if (b.kind === 'title') continue;
+          for (const p of b.paragraphs) {
+            if (!p.text.trim()) continue;
+            lines.push(p.isBullet ? `${'  '.repeat(Math.max(0, p.level))}- ${p.text}` : p.text);
+          }
+        }
+        if (s.notes.length > 0) {
+          lines.push('', `> **Notes:** ${s.notes.join(' ')}`);
+        }
+        return lines.join('\n');
+      })
+      .join('\n\n---\n\n');
+    const outName = `${stripExtension(tab.name)}.md`;
+    downloadBlob(md, outName, 'text/markdown;charset=utf-8');
+    onNotify(`Exported slides to ${outName}`);
+  };
+
+  const handleFullscreen = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else {
+      void el.requestFullscreen?.();
+    }
+  };
+
+  const renderSlideCard = (slide: PptxSlide) => (
+    <section key={slide.number} id={`slide-${slide.number}`} className="dv-pptx-slide">
+      <header className="dv-pptx-slide-head">
+        <span className="dv-pptx-slide-num">
+          Slide {slide.number} / {slides.length}
+        </span>
+      </header>
+
+      <div className="dv-pptx-slide-body dv-prose">
+        {slide.blocks.map((block, bIdx) => {
+          if (block.kind === 'title') {
+            return (
+              <h2 key={bIdx} className="dv-pptx-title">
+                {block.paragraphs.map((p) => p.text).join(' ')}
+              </h2>
+            );
+          }
+          if (block.kind === 'subtitle') {
+            return (
+              <p key={bIdx} className="dv-pptx-subtitle">
+                {block.paragraphs.map((p) => p.text).join(' ')}
+              </p>
+            );
+          }
+          return (
+            <div key={bIdx} className="dv-pptx-textblock">
+              {block.paragraphs.map((p, pIdx) => (
+                <p
+                  key={pIdx}
+                  className={p.isBullet ? 'dv-pptx-bullet' : 'dv-pptx-para'}
+                  style={{ paddingLeft: p.level * 18 }}
+                >
+                  {p.isBullet ? `• ${p.text}` : p.text}
+                </p>
+              ))}
+            </div>
+          );
+        })}
+
+        {slide.tables.map((tbl, tIdx) => (
+          <div key={tIdx} className="dv-table-wrap">
+            <table>
+              <tbody>
+                {tbl.rows.map((row, rIdx) => (
+                  <tr key={rIdx}>
+                    {row.map((cell, cIdx) =>
+                      rIdx === 0 ? <th key={cIdx}>{cell}</th> : <td key={cIdx}>{cell}</td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+
+        {slide.images.length > 0 && (
+          <div className="dv-pptx-images">
+            {slide.images.map((img, iIdx) => (
+              <img key={iIdx} src={img.url} alt={img.alt} className="dv-pptx-img" />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {showNotes && slide.notes.length > 0 && (
+        <footer className="dv-pptx-notes">
+          <span className="dv-pptx-notes-label">Speaker notes</span>
+          {slide.notes.map((line, nIdx) => (
+            <p key={nIdx}>{line}</p>
+          ))}
+        </footer>
+      )}
+    </section>
+  );
+
+  const currentSlide = slides[deckIdx];
 
   return (
     <div className="dv-doc-wrap">
@@ -160,6 +313,63 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
               <List size={13} />
               <span>Slides ({slides.length})</span>
             </button>
+          )}
+
+          <div className="dv-segmented" role="tablist" aria-label="Slide layout">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'deck'}
+              className={`dv-segmented-btn ${viewMode === 'deck' ? 'is-active' : ''}`}
+              onClick={() => setViewMode('deck')}
+            >
+              <Columns2 size={13} />
+              <span>Deck</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'scroll'}
+              className={`dv-segmented-btn ${viewMode === 'scroll' ? 'is-active' : ''}`}
+              onClick={() => setViewMode('scroll')}
+            >
+              <Rows3 size={13} />
+              <span>Scroll</span>
+            </button>
+          </div>
+
+          {viewMode === 'deck' && slides.length > 0 && (
+            <div className="dv-toolbar-group" style={{ gap: 4 }}>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                disabled={deckIdx <= 0}
+                onClick={() => {
+                  const prev = Math.max(0, deckIdx - 1);
+                  setDeckIdx(prev);
+                  setActiveSlideId(slides[prev] ? `slide-${slides[prev].number}` : null);
+                }}
+                title="Previous slide (←)"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <span className="dv-stat-pill">
+                {deckIdx + 1} / {slides.length}
+              </span>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                disabled={deckIdx >= slides.length - 1}
+                onClick={() => {
+                  const next = Math.min(slides.length - 1, deckIdx + 1);
+                  setDeckIdx(next);
+                  setActiveSlideId(slides[next] ? `slide-${slides[next].number}` : null);
+                }}
+                title="Next slide (→ / Space)"
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
           )}
 
           {hasAnyNotes && (
@@ -250,7 +460,19 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
           </span>
           <button type="button" className="dv-btn" onClick={handleCopyText}>
             <Copy size={13} />
-            <span>Copy text</span>
+            <span>Copy</span>
+          </button>
+          <button type="button" className="dv-btn" onClick={handleExportMd}>
+            <Download size={13} />
+            <span>MD</span>
+          </button>
+          <button
+            type="button"
+            className="dv-btn"
+            onClick={handleFullscreen}
+            title="Present fullscreen"
+          >
+            <Maximize size={13} />
           </button>
           <button
             type="button"
@@ -263,6 +485,15 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
           </button>
         </div>
       </div>
+
+      {viewMode === 'deck' && slides.length > 0 && (
+        <div className="dv-progress-strip">
+          <div
+            className="dv-progress-fill"
+            style={{ width: `${Math.round(((deckIdx + 1) / slides.length) * 100)}%` }}
+          />
+        </div>
+      )}
 
       {error && (
         <div className="dv-banner-error">
@@ -287,86 +518,9 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
             </div>
           ) : (
             <div className="dv-pptx-deck" ref={deckRef}>
-              {slides.map((slide) => (
-                <section
-                  key={slide.number}
-                  id={`slide-${slide.number}`}
-                  className="dv-pptx-slide"
-                >
-                  <header className="dv-pptx-slide-head">
-                    <span className="dv-pptx-slide-num">Slide {slide.number}</span>
-                  </header>
-
-                  <div className="dv-pptx-slide-body dv-prose">
-                    {slide.blocks.map((block, bIdx) => {
-                      if (block.kind === 'title') {
-                        return (
-                          <h2 key={bIdx} className="dv-pptx-title">
-                            {block.paragraphs.map((p) => p.text).join(' ')}
-                          </h2>
-                        );
-                      }
-                      if (block.kind === 'subtitle') {
-                        return (
-                          <p key={bIdx} className="dv-pptx-subtitle">
-                            {block.paragraphs.map((p) => p.text).join(' ')}
-                          </p>
-                        );
-                      }
-                      return (
-                        <div key={bIdx} className="dv-pptx-textblock">
-                          {block.paragraphs.map((p, pIdx) => (
-                            <p
-                              key={pIdx}
-                              className={p.isBullet ? 'dv-pptx-bullet' : 'dv-pptx-para'}
-                              style={{ paddingLeft: p.level * 18 }}
-                            >
-                              {p.isBullet ? `• ${p.text}` : p.text}
-                            </p>
-                          ))}
-                        </div>
-                      );
-                    })}
-
-                    {slide.tables.map((tbl, tIdx) => (
-                      <div key={tIdx} className="dv-table-wrap">
-                        <table>
-                          <tbody>
-                            {tbl.rows.map((row, rIdx) => (
-                              <tr key={rIdx}>
-                                {row.map((cell, cIdx) =>
-                                  rIdx === 0 ? (
-                                    <th key={cIdx}>{cell}</th>
-                                  ) : (
-                                    <td key={cIdx}>{cell}</td>
-                                  )
-                                )}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ))}
-
-                    {slide.images.length > 0 && (
-                      <div className="dv-pptx-images">
-                        {slide.images.map((img, iIdx) => (
-                          <img key={iIdx} src={img.url} alt={img.alt} className="dv-pptx-img" />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {showNotes && slide.notes.length > 0 && (
-                    <footer className="dv-pptx-notes">
-                      <span className="dv-pptx-notes-label">Speaker notes</span>
-                      {slide.notes.map((line, nIdx) => (
-                        <p key={nIdx}>{line}</p>
-                      ))}
-                    </footer>
-                  )}
-                </section>
-              ))}
+              {viewMode === 'deck' && currentSlide
+                ? renderSlideCard(currentSlide)
+                : slides.map(renderSlideCard)}
             </div>
           )}
         </div>

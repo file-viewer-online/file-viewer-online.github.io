@@ -15,11 +15,16 @@ import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/
 import { parseEpubBuffer, type ParsedEpubBook } from '../utils/epubParser';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 
+type EpubTheme = 'paper' | 'sepia' | 'night';
+
 export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
   const [book, setBook] = useState<ParsedEpubBook | null>(null);
   const [chapterIdx, setChapterIdx] = useState(0);
   const [chapterHtml, setChapterHtml] = useState('');
   const [fontSize, setFontSize] = useState(16);
+  const [lineHeight, setLineHeight] = useState(1.75);
+  const [fontFamily, setFontFamily] = useState<'serif' | 'sans'>('serif');
+  const [readerTheme, setReaderTheme] = useState<EpubTheme>('paper');
   const [showToc, setShowToc] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > 900 : true
   );
@@ -85,6 +90,28 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
     };
   }, [book, chapterIdx]);
 
+  // ArrowLeft / ArrowRight chapter turning
+  useEffect(() => {
+    if (!book) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setChapterIdx((i) => Math.max(0, i - 1));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setChapterIdx((i) => Math.min(book.chapters.length - 1, i + 1));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [book]);
+
   useEffect(() => {
     const target = proseRef.current;
     if (!target || loading) {
@@ -122,6 +149,13 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
     [book]
   );
 
+  const chapterReadMin = useMemo(() => {
+    const plain = chapterHtml.replace(/<[^>]+>/g, ' ').trim();
+    if (!plain) return 1;
+    const words = plain.split(/\s+/).length;
+    return Math.max(1, Math.round(words / 220));
+  }, [chapterHtml]);
+
   const stepMatch = (delta: 1 | -1) => {
     if (matchCount === 0) return;
     const nextIdx = (activeMatchIdx + delta + matchCount) % matchCount;
@@ -151,7 +185,7 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
                 className="dv-btn dv-btn--icon"
                 disabled={chapterIdx <= 0}
                 onClick={() => setChapterIdx((i) => Math.max(0, i - 1))}
-                title="Previous chapter"
+                title="Previous chapter (←)"
                 aria-label="Previous chapter"
               >
                 <ChevronLeft size={14} />
@@ -164,13 +198,43 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
                 className="dv-btn dv-btn--icon"
                 disabled={chapterIdx >= book.chapters.length - 1}
                 onClick={() => setChapterIdx((i) => Math.min(book.chapters.length - 1, i + 1))}
-                title="Next chapter"
+                title="Next chapter (→)"
                 aria-label="Next chapter"
               >
                 <ChevronRight size={14} />
               </button>
             </div>
           )}
+
+          <div className="dv-segmented" role="group" aria-label="Reading theme">
+            {(['paper', 'sepia', 'night'] as EpubTheme[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={`dv-segmented-btn ${readerTheme === t ? 'is-active' : ''}`}
+                onClick={() => setReaderTheme(t)}
+              >
+                {t.charAt(0).toUpperCase() + t.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          <div className="dv-segmented" role="group" aria-label="Font family">
+            <button
+              type="button"
+              className={`dv-segmented-btn ${fontFamily === 'serif' ? 'is-active' : ''}`}
+              onClick={() => setFontFamily('serif')}
+            >
+              Serif
+            </button>
+            <button
+              type="button"
+              className={`dv-segmented-btn ${fontFamily === 'sans' ? 'is-active' : ''}`}
+              onClick={() => setFontFamily('sans')}
+            >
+              Sans
+            </button>
+          </div>
 
           <div className="dv-toolbar-group" style={{ gap: 4 }}>
             <button
@@ -188,6 +252,14 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
               title="Larger text"
             >
               A+
+            </button>
+            <button
+              type="button"
+              className="dv-btn"
+              onClick={() => setLineHeight((l) => (l === 1.75 ? 2.0 : l === 2.0 ? 1.5 : 1.75))}
+              title="Cycle line spacing"
+            >
+              {lineHeight}x
             </button>
           </div>
 
@@ -262,8 +334,7 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
-            {book?.title ? `${book.title} · ` : ''}
-            {formatBytes(tab.size)}
+            {book?.title ? `${book.title} · ` : ''}~{chapterReadMin} min · {formatBytes(tab.size)}
           </span>
           <button
             type="button"
@@ -276,6 +347,15 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
           </button>
         </div>
       </div>
+
+      {book && book.chapters.length > 0 && (
+        <div className="dv-progress-strip">
+          <div
+            className="dv-progress-fill"
+            style={{ width: `${Math.round(((chapterIdx + 1) / book.chapters.length) * 100)}%` }}
+          />
+        </div>
+      )}
 
       {error && (
         <div className="dv-banner-error">
@@ -296,7 +376,7 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
           />
         )}
 
-        <div className="dv-doc-scroll" ref={scrollRef}>
+        <div className={`dv-doc-scroll dv-epub-desk is-${readerTheme}`} ref={scrollRef}>
           {loading ? (
             <div className="dv-state-box" style={{ minHeight: 200 }}>
               <div className="dv-spinner" />
@@ -305,8 +385,15 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
           ) : (
             <article
               ref={proseRef}
-              className="dv-paper dv-prose"
-              style={{ fontSize }}
+              className={`dv-paper dv-prose dv-epub-paper is-${readerTheme}`}
+              style={{
+                fontSize,
+                lineHeight,
+                fontFamily:
+                  fontFamily === 'serif'
+                    ? "Georgia, 'Iowan Old Style', Cambria, 'Times New Roman', serif"
+                    : 'var(--font-sans)',
+              }}
               dangerouslySetInnerHTML={{
                 __html: chapterHtml || '<p>Chapter is empty.</p>',
               }}

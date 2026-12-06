@@ -1,64 +1,21 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Code2, Copy, Download, List, Search, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { Code2, Copy, Download, FileText, List, RotateCcw, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { decodeBuffer } from '../utils/encoding';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
-
-interface SubtitleCue {
-  id: string;
-  start: string;
-  end: string;
-  text: string;
-}
-
-function parseSubtitles(rawText: string): SubtitleCue[] {
-  const blocks = rawText.trim().split(/\r?\n\s*\r?\n/);
-  const cues: SubtitleCue[] = [];
-  let seq = 1;
-
-  for (const block of blocks) {
-    const lines = block
-      .split(/\r?\n/)
-      .map((l) => l.trimEnd())
-      .filter((l) => l.trim() !== '');
-    if (lines.length === 0) continue;
-
-    if (
-      lines[0].startsWith('WEBVTT') ||
-      lines[0].startsWith('NOTE') ||
-      lines[0].startsWith('STYLE')
-    ) {
-      continue;
-    }
-
-    const timeIdx = lines.findIndex((l) => l.includes('-->'));
-    if (timeIdx === -1) continue;
-
-    const timeLine = lines[timeIdx];
-    const [rawStart, rawEndRest] = timeLine.split('-->');
-    const start = (rawStart ?? '').trim();
-    const end = (rawEndRest ?? '').trim().split(/\s+/)[0] ?? '';
-    const id = timeIdx > 0 ? lines[0].trim() : String(seq);
-    const body = lines
-      .slice(timeIdx + 1)
-      .join('\n')
-      .replace(/<[^>]+>/g, '');
-
-    cues.push({
-      id: id || String(seq),
-      start,
-      end,
-      text: body,
-    });
-    seq += 1;
-  }
-
-  return cues;
-}
+import {
+  computeCueMetrics,
+  formatTimestampSrt,
+  formatTimestampVtt,
+  parseSubtitles,
+  serializeSrt,
+  serializeVtt,
+  shiftCues,
+} from '../utils/subtitleUtils';
 
 export default function SubtitleViewer({
   tab,
@@ -67,51 +24,124 @@ export default function SubtitleViewer({
   onNotify,
   searchInputRef,
 }: ViewerProps) {
-  const [mode, setMode] = useState<'timeline' | 'raw'>('timeline');
+  const isVttSource = /\.vtt$/i.test(tab.name);
+  const [mode, setMode] = useState<'timeline' | 'transcript' | 'raw'>('timeline');
   const [query, setQuery] = useState('');
+  const [offsetMs, setOffsetMs] = useState(0);
+  const [editedTexts, setEditedTexts] = useState<Map<number, string>>(() => new Map());
+  const [editingIdx, setEditingIdx] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState('');
 
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setOffsetMs(0);
+    setEditedTexts(new Map());
+    setEditingIdx(null);
+  }, [tab.id]);
 
   const decoded = useMemo(
     () => decodeBuffer(tab.buffer, tab.encoding),
     [tab.buffer, tab.encoding]
   );
 
-  const cues = useMemo(() => parseSubtitles(decoded.text), [decoded.text]);
+  const rawCues = useMemo(() => parseSubtitles(decoded.text), [decoded.text]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return cues;
-    return cues.filter(
-      (c) =>
-        c.text.toLowerCase().includes(q) ||
-        c.start.toLowerCase().includes(q) ||
-        c.id.toLowerCase().includes(q)
+  const activeCues = useMemo(() => {
+    const withEdits = rawCues.map((c, idx) =>
+      editedTexts.has(idx) ? { ...c, text: editedTexts.get(idx)! } : c
     );
-  }, [cues, query]);
+    return shiftCues(withEdits, offsetMs);
+  }, [rawCues, editedTexts, offsetMs]);
+
+  const indexedFiltered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const out: Array<{ origIdx: number; cue: (typeof activeCues)[number] }> = [];
+    activeCues.forEach((cue, origIdx) => {
+      if (!q) {
+        out.push({ origIdx, cue });
+      } else {
+        const ts = `${formatTimestampSrt(cue.startMs)} ${formatTimestampSrt(cue.endMs)}`;
+        if (
+          cue.text.toLowerCase().includes(q) ||
+          ts.toLowerCase().includes(q) ||
+          cue.id.toLowerCase().includes(q)
+        ) {
+          out.push({ origIdx, cue });
+        }
+      }
+    });
+    return out;
+  }, [activeCues, query]);
+
+  const stats = useMemo(() => {
+    if (activeCues.length === 0) return { runtime: '0:00', avgCps: 0, words: 0 };
+    const endMs = activeCues[activeCues.length - 1].endMs;
+    const totalSec = Math.floor(endMs / 1000);
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    const runtime = `${mins}:${String(secs).padStart(2, '0')}`;
+    let totalCps = 0;
+    let words = 0;
+    for (const c of activeCues) {
+      totalCps += computeCueMetrics(c).cps;
+      words += c.text.trim().split(/\s+/).filter(Boolean).length;
+    }
+    return {
+      runtime,
+      avgCps: Number((totalCps / activeCues.length).toFixed(1)),
+      words,
+    };
+  }, [activeCues]);
 
   const rowVirtualizer = useVirtualizer({
-    count: filtered.length,
+    count: indexedFiltered.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 68,
+    estimateSize: () => 78,
     overscan: 12,
   });
 
   const plainTranscript = useMemo(
-    () => filtered.map((c) => c.text).filter(Boolean).join('\n'),
-    [filtered]
+    () => indexedFiltered.map((x) => x.cue.text).filter(Boolean).join('\n'),
+    [indexedFiltered]
   );
+
+  const liveRawText = useMemo(() => {
+    if (offsetMs === 0 && editedTexts.size === 0) return decoded.text;
+    return isVttSource ? serializeVtt(activeCues) : serializeSrt(activeCues);
+  }, [offsetMs, editedTexts.size, decoded.text, isVttSource, activeCues]);
+
+  const commitInlineEdit = (origIdx: number) => {
+    setEditedTexts((prev) => {
+      const next = new Map(prev);
+      next.set(origIdx, editDraft);
+      return next;
+    });
+    setEditingIdx(null);
+  };
 
   const handleCopyTranscript = () => {
     void copyToClipboard(plainTranscript).then((ok) =>
-      onNotify(ok ? `Copied ${filtered.length} cue lines` : 'Copy failed', ok ? 'info' : 'warn')
+      onNotify(ok ? `Copied ${indexedFiltered.length} cue lines` : 'Copy failed', ok ? 'info' : 'warn')
     );
+  };
+
+  const handleExportSrt = () => {
+    const outName = `${stripExtension(tab.name)}.srt`;
+    downloadBlob(serializeSrt(activeCues), outName, 'text/plain;charset=utf-8');
+    onNotify(`Exported ${outName}`);
+  };
+
+  const handleExportVtt = () => {
+    const outName = `${stripExtension(tab.name)}.vtt`;
+    downloadBlob(serializeVtt(activeCues), outName, 'text/vtt;charset=utf-8');
+    onNotify(`Exported ${outName}`);
   };
 
   const handleExportTxt = () => {
     const outName = `${stripExtension(tab.name)}-transcript.txt`;
     downloadBlob(plainTranscript, outName, 'text/plain;charset=utf-8');
-    onNotify(`Exported transcript to ${outName}`);
+    onNotify(`Exported ${outName}`);
   };
 
   return (
@@ -132,6 +162,16 @@ export default function SubtitleViewer({
             <button
               type="button"
               role="tab"
+              aria-selected={mode === 'transcript'}
+              className={`dv-segmented-btn ${mode === 'transcript' ? 'is-active' : ''}`}
+              onClick={() => setMode('transcript')}
+            >
+              <FileText size={13} />
+              <span>Transcript</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={mode === 'raw'}
               className={`dv-segmented-btn ${mode === 'raw' ? 'is-active' : ''}`}
               onClick={() => setMode('raw')}
@@ -139,6 +179,64 @@ export default function SubtitleViewer({
               <Code2 size={13} />
               <span>Raw</span>
             </button>
+          </div>
+
+          <div className="dv-sub-sync-group" aria-label="Subtitle sync shift">
+            <span className="dv-sub-sync-lbl">Sync:</span>
+            <button
+              type="button"
+              className="dv-btn"
+              onClick={() => setOffsetMs((v) => v - 1000)}
+              title="Shift 1s earlier"
+            >
+              -1s
+            </button>
+            <button
+              type="button"
+              className="dv-btn"
+              onClick={() => setOffsetMs((v) => v - 500)}
+              title="Shift 500ms earlier"
+            >
+              -0.5s
+            </button>
+            <input
+              type="number"
+              className="dv-sub-offset-input"
+              step={100}
+              value={offsetMs}
+              onChange={(e) => setOffsetMs(Number(e.target.value) || 0)}
+              aria-label="Sync offset in milliseconds"
+            />
+            <span className="dv-sub-sync-lbl">ms</span>
+            <button
+              type="button"
+              className="dv-btn"
+              onClick={() => setOffsetMs((v) => v + 500)}
+              title="Shift 500ms later"
+            >
+              +0.5s
+            </button>
+            <button
+              type="button"
+              className="dv-btn"
+              onClick={() => setOffsetMs((v) => v + 1000)}
+              title="Shift 1s later"
+            >
+              +1s
+            </button>
+            {(offsetMs !== 0 || editedTexts.size > 0) && (
+              <button
+                type="button"
+                className="dv-btn dv-btn--ghost"
+                onClick={() => {
+                  setOffsetMs(0);
+                  setEditedTexts(new Map());
+                }}
+                title="Reset sync & edits"
+              >
+                <RotateCcw size={12} />
+              </button>
+            )}
           </div>
 
           <div className="dv-search-box">
@@ -164,7 +262,7 @@ export default function SubtitleViewer({
             <span className="dv-search-meta">
               {query && (
                 <>
-                  <span>{formatNumber(filtered.length)}</span>
+                  <span>{formatNumber(indexedFiltered.length)}</span>
                   <button
                     type="button"
                     className="dv-search-clear"
@@ -181,15 +279,24 @@ export default function SubtitleViewer({
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
-            {formatNumber(cues.length)} cues · {formatBytes(tab.size)}
+            {formatNumber(activeCues.length)} cues · {stats.runtime} · {stats.avgCps} CPS ·{' '}
+            {formatBytes(tab.size)}
           </span>
           <button type="button" className="dv-btn" onClick={handleCopyTranscript}>
             <Copy size={13} />
-            <span>Copy text</span>
+            <span>Copy</span>
+          </button>
+          <button type="button" className="dv-btn" onClick={handleExportSrt}>
+            <Download size={13} />
+            <span>.srt</span>
+          </button>
+          <button type="button" className="dv-btn" onClick={handleExportVtt}>
+            <Download size={13} />
+            <span>.vtt</span>
           </button>
           <button type="button" className="dv-btn" onClick={handleExportTxt}>
             <Download size={13} />
-            <span>Export .txt</span>
+            <span>.txt</span>
           </button>
           <span className="dv-divider-v" aria-hidden="true" />
           <FormatEncodingControls
@@ -204,18 +311,48 @@ export default function SubtitleViewer({
 
       {mode === 'raw' ? (
         <div className="dv-record-scroll">
-          <pre className="dv-raw-paper">{decoded.text}</pre>
+          <pre className="dv-raw-paper">{liveRawText}</pre>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : indexedFiltered.length === 0 ? (
         <div className="dv-state-box">
           <p>No subtitle cues found.</p>
+        </div>
+      ) : mode === 'transcript' ? (
+        <div className="dv-record-scroll">
+          <article className="dv-paper dv-sub-transcript">
+            {indexedFiltered.map(({ origIdx, cue }) => (
+              <div key={origIdx} className="dv-sub-tr-line">
+                <button
+                  type="button"
+                  className="dv-sub-tr-ts"
+                  onClick={() => {
+                    const ts = formatTimestampSrt(cue.startMs);
+                    void copyToClipboard(ts).then((ok) =>
+                      onNotify(ok ? `Copied ${ts}` : 'Copy failed', ok ? 'info' : 'warn')
+                    );
+                  }}
+                  title="Copy timestamp"
+                >
+                  [{formatTimestampVtt(cue.startMs).slice(0, 8)}]
+                </button>
+                <span className="dv-sub-tr-txt">
+                  {query.trim() ? highlightMatches(cue.text, query.trim()) : cue.text}
+                </span>
+              </div>
+            ))}
+          </article>
         </div>
       ) : (
         <div className="dv-sub-scroll" ref={scrollRef}>
           <div className="dv-sub-list" style={{ height: rowVirtualizer.getTotalSize() }}>
             {rowVirtualizer.getVirtualItems().map((vRow) => {
-              const cue = filtered[vRow.index];
-              if (!cue) return null;
+              const item = indexedFiltered[vRow.index];
+              if (!item) return null;
+              const { origIdx, cue } = item;
+              const metrics = computeCueMetrics(cue);
+              const tsRange = `${formatTimestampSrt(cue.startMs)} → ${formatTimestampSrt(cue.endMs)}`;
+              const isEditing = editingIdx === origIdx;
+
               return (
                 <div
                   key={vRow.key}
@@ -226,13 +363,53 @@ export default function SubtitleViewer({
                 >
                   <div className="dv-sub-head">
                     <span className="dv-sub-idx">#{cue.id}</span>
-                    <span className="dv-sub-time">
-                      {cue.start} → {cue.end}
+                    <button
+                      type="button"
+                      className="dv-sub-time"
+                      onClick={() =>
+                        void copyToClipboard(tsRange).then((ok) =>
+                          onNotify(ok ? 'Copied cue timestamp' : 'Copy failed', ok ? 'info' : 'warn')
+                        )
+                      }
+                      title="Click to copy timestamp"
+                    >
+                      {tsRange}
+                    </button>
+                    <span className="dv-sub-dur">{metrics.durationSec}s</span>
+                    <span className={`dv-sub-cps ${metrics.isFast ? 'is-fast' : ''}`}>
+                      {metrics.cps} CPS
                     </span>
                   </div>
-                  <div className="dv-sub-text">
-                    {query.trim() ? highlightMatches(cue.text, query.trim()) : cue.text}
-                  </div>
+
+                  {isEditing ? (
+                    <textarea
+                      className="dv-sub-editor"
+                      autoFocus
+                      rows={Math.max(2, editDraft.split('\n').length)}
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      onBlur={() => commitInlineEdit(origIdx)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setEditingIdx(null);
+                        } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                          commitInlineEdit(origIdx);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <div
+                      className="dv-sub-text"
+                      onClick={() => {
+                        setEditingIdx(origIdx);
+                        setEditDraft(cue.text);
+                      }}
+                      title="Click to edit cue text"
+                    >
+                      {query.trim() ? highlightMatches(cue.text, query.trim()) : cue.text}
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -1,118 +1,53 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Code2, Copy, Download, Globe, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Code2, Copy, Download, Globe, Search, Terminal, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { serializeDelimited } from '../utils/csvParser';
 import { decodeBuffer } from '../utils/encoding';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
+import {
+  buildCurlCommand,
+  buildFetchSnippet,
+  parseHarDocument,
+  type ParsedHarEntry,
+} from '../utils/harUtils';
+import { hljs } from '../utils/hljs';
 
-interface HarPair {
-  name: string;
-  value: string;
-}
+type ResourceFilter = 'all' | 'xhr' | 'document' | 'script' | 'stylesheet' | 'image' | 'font' | 'other';
+type SortField = 'idx' | 'status' | 'size' | 'time';
 
-interface ParsedHarEntry {
-  idx: number;
-  method: string;
-  status: number;
-  statusText: string;
-  url: string;
-  domain: string;
-  path: string;
-  resourceType: string;
-  mimeType: string;
-  size: number;
-  timeMs: number;
-  startedDateTime: string;
-  reqHeaders: HarPair[];
-  resHeaders: HarPair[];
-  reqBody: string;
-  resBody: string;
-}
-
-function classifyHarResource(mime: string, resType?: string): string {
-  if (resType) return resType.toLowerCase();
-  const m = mime.toLowerCase();
-  if (m.includes('json') || m.includes('xml')) return 'xhr';
-  if (m.includes('javascript') || m.includes('ecmascript')) return 'script';
-  if (m.includes('css')) return 'stylesheet';
-  if (m.startsWith('image/')) return 'image';
-  if (m.startsWith('font/')) return 'font';
-  if (m.includes('html')) return 'document';
-  return 'other';
-}
-
-function parseHarEntries(rawText: string): { entries: ParsedHarEntry[]; error: string | null } {
-  try {
-    const json = JSON.parse(rawText) as {
-      log?: {
-        entries?: Array<{
-          startedDateTime?: string;
-          time?: number;
-          _resourceType?: string;
-          request?: {
-            method?: string;
-            url?: string;
-            headers?: HarPair[];
-            postData?: { text?: string };
-          };
-          response?: {
-            status?: number;
-            statusText?: string;
-            headers?: HarPair[];
-            content?: { size?: number; mimeType?: string; text?: string };
-          };
-        }>;
-      };
-    };
-
-    const rawEntries = json.log?.entries;
-    if (!Array.isArray(rawEntries)) {
-      return { entries: [], error: 'Not a valid HAR file (missing log.entries)' };
+function formatMaybeJson(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      // Keep raw
     }
+  }
+  return raw;
+}
 
-    const parsed: ParsedHarEntry[] = rawEntries.map((e, idx) => {
-      const fullUrl = e.request?.url ?? '';
-      let domain = '';
-      let path = fullUrl;
-      try {
-        const u = new URL(fullUrl);
-        domain = u.host;
-        path = u.pathname + u.search;
-      } catch {
-        // Keep raw string
-      }
-
-      const mimeType = e.response?.content?.mimeType ?? '';
-      const rawSize = e.response?.content?.size ?? 0;
-
-      return {
-        idx: idx + 1,
-        method: (e.request?.method ?? 'GET').toUpperCase(),
-        status: Number(e.response?.status ?? 0),
-        statusText: e.response?.statusText ?? '',
-        url: fullUrl,
-        domain,
-        path: path || '/',
-        resourceType: classifyHarResource(mimeType, e._resourceType),
-        mimeType,
-        size: rawSize > 0 ? rawSize : (e.response?.content?.text?.length ?? 0),
-        timeMs: Number(e.time ?? 0),
-        startedDateTime: e.startedDateTime ?? '',
-        reqHeaders: e.request?.headers ?? [],
-        resHeaders: e.response?.headers ?? [],
-        reqBody: e.request?.postData?.text ?? '',
-        resBody: e.response?.content?.text ?? '',
-      };
-    });
-
-    return { entries: parsed, error: null };
-  } catch (err) {
-    return {
-      entries: [],
-      error: err instanceof Error ? err.message : 'Invalid HAR JSON',
-    };
+function tryHighlightBody(body: string, mimeType: string): string | null {
+  if (!body || body.length > 150_000) return null;
+  const formatted = formatMaybeJson(body);
+  const m = mimeType.toLowerCase();
+  const lang = m.includes('json') || formatted.trimStart().startsWith('{') || formatted.trimStart().startsWith('[')
+    ? 'json'
+    : m.includes('html') || m.includes('xml')
+    ? 'xml'
+    : m.includes('javascript')
+    ? 'javascript'
+    : m.includes('css')
+    ? 'css'
+    : '';
+  if (!lang || !hljs.getLanguage(lang)) return null;
+  try {
+    return hljs.highlight(formatted, { language: lang }).value;
+  } catch {
+    return null;
   }
 }
 
@@ -120,8 +55,11 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
   const [mode, setMode] = useState<'network' | 'raw'>('network');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | '2xx' | '3xx' | '4xx' | '5xx'>('all');
+  const [typeFilter, setTypeFilter] = useState<ResourceFilter>('all');
+  const [sortField, setSortField] = useState<SortField>('idx');
+  const [sortAsc, setSortAsc] = useState(true);
   const [selectedEntry, setSelectedEntry] = useState<ParsedHarEntry | null>(null);
-  const [drawerTab, setDrawerTab] = useState<'headers' | 'payload' | 'response'>('headers');
+  const [drawerTab, setDrawerTab] = useState<'headers' | 'payload' | 'response' | 'timings'>('headers');
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -130,30 +68,72 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
     [tab.buffer, tab.encoding]
   );
 
-  const { entries, error } = useMemo(() => parseHarEntries(decoded.text), [decoded.text]);
+  const { entries, totalSpanMs, error } = useMemo(
+    () => parseHarDocument(decoded.text),
+    [decoded.text]
+  );
 
   useEffect(() => {
     setSelectedEntry(null);
     setQuery('');
     setStatusFilter('all');
+    setTypeFilter('all');
+    setSortField('idx');
+    setSortAsc(true);
   }, [tab.id]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return entries.filter((e) => {
+    const list = entries.filter((e) => {
       if (statusFilter === '2xx' && (e.status < 200 || e.status >= 300)) return false;
       if (statusFilter === '3xx' && (e.status < 300 || e.status >= 400)) return false;
       if (statusFilter === '4xx' && (e.status < 400 || e.status >= 500)) return false;
       if (statusFilter === '5xx' && e.status < 500) return false;
+
+      if (typeFilter !== 'all') {
+        const known = new Set(['xhr', 'fetch', 'document', 'script', 'stylesheet', 'image', 'font']);
+        const normType = e.resourceType === 'fetch' ? 'xhr' : e.resourceType;
+        if (typeFilter === 'other') {
+          if (known.has(e.resourceType)) return false;
+        } else if (normType !== typeFilter) {
+          return false;
+        }
+      }
+
       if (!q) return true;
       return `${e.method} ${e.url} ${e.status} ${e.resourceType}`.toLowerCase().includes(q);
     });
-  }, [entries, query, statusFilter]);
 
-  const maxTimeMs = useMemo(
-    () => Math.max(1, ...entries.map((e) => e.timeMs)),
-    [entries]
-  );
+    const sorted = [...list].sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'idx') cmp = a.idx - b.idx;
+      else if (sortField === 'status') cmp = a.status - b.status;
+      else if (sortField === 'size') cmp = a.size - b.size;
+      else cmp = a.timeMs - b.timeMs;
+      return sortAsc ? cmp : -cmp;
+    });
+    return sorted;
+  }, [entries, query, statusFilter, typeFilter, sortField, sortAsc]);
+
+  const summary = useMemo(() => {
+    const failed = filtered.filter((e) => e.status >= 400 || e.status === 0).length;
+    const totalTransfer = filtered.reduce((acc, e) => acc + e.size, 0);
+    const slowestMs = filtered.reduce((acc, e) => Math.max(acc, e.timeMs), 0);
+    return { failed, totalTransfer, slowestMs };
+  }, [filtered]);
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) setSortAsc((v) => !v);
+    else {
+      setSortField(field);
+      setSortAsc(field === 'idx');
+    }
+  };
+
+  const renderSortIcon = (field: SortField) => {
+    if (sortField !== field) return null;
+    return sortAsc ? <ArrowUp size={11} /> : <ArrowDown size={11} />;
+  };
 
   const rowVirtualizer = useVirtualizer({
     count: filtered.length,
@@ -164,7 +144,7 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
 
   const handleExportCsv = () => {
     const rows = [
-      ['#', 'Method', 'Status', 'Type', 'Domain', 'Path', 'Size (B)', 'Time (ms)', 'URL'],
+      ['#', 'Method', 'Status', 'Type', 'Domain', 'Path', 'Size (B)', 'Start (ms)', 'Time (ms)', 'URL'],
       ...filtered.map((e) => [
         String(e.idx),
         e.method,
@@ -173,6 +153,7 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
         e.domain,
         e.path,
         String(e.size),
+        String(Math.round(e.startOffsetMs)),
         String(Math.round(e.timeMs)),
         e.url,
       ]),
@@ -182,18 +163,24 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
     onNotify(`Exported ${filtered.length} requests to ${outName}`);
   };
 
-  const formatMaybeJson = (raw: string): string => {
-    const trimmed = raw.trim();
-    if (!trimmed) return '';
-    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-      try {
-        return JSON.stringify(JSON.parse(trimmed), null, 2);
-      } catch {
-        // Fallback raw
-      }
+  const highlightedResponse = useMemo(
+    () =>
+      selectedEntry
+        ? tryHighlightBody(selectedEntry.resBody, selectedEntry.mimeType)
+        : null,
+    [selectedEntry]
+  );
+
+  const inlineImageDataUri = useMemo(() => {
+    if (!selectedEntry) return null;
+    if (!selectedEntry.mimeType.toLowerCase().startsWith('image/') || !selectedEntry.resBody) {
+      return null;
     }
-    return raw;
-  };
+    if (selectedEntry.resEncoding === 'base64') {
+      return `data:${selectedEntry.mimeType};base64,${selectedEntry.resBody}`;
+    }
+    return null;
+  }, [selectedEntry]);
 
   return (
     <div className="dv-har-wrap">
@@ -233,6 +220,33 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
                     onClick={() => setStatusFilter(s)}
                   >
                     {s.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+
+              <div className="dv-segmented" role="group" aria-label="Resource type filter">
+                {(['all', 'xhr', 'document', 'script', 'stylesheet', 'image', 'font', 'other'] as ResourceFilter[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`dv-segmented-btn ${typeFilter === t ? 'is-active' : ''}`}
+                    onClick={() => setTypeFilter(t)}
+                  >
+                    {t === 'all'
+                      ? 'All'
+                      : t === 'document'
+                      ? 'Doc'
+                      : t === 'script'
+                      ? 'JS'
+                      : t === 'stylesheet'
+                      ? 'CSS'
+                      : t === 'image'
+                      ? 'Img'
+                      : t === 'font'
+                      ? 'Font'
+                      : t === 'xhr'
+                      ? 'XHR'
+                      : 'Other'}
                   </button>
                 ))}
               </div>
@@ -279,11 +293,11 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
-            {formatNumber(filtered.length)} / {formatNumber(entries.length)} requests · {formatBytes(tab.size)}
+            {formatNumber(filtered.length)} / {formatNumber(entries.length)} req · {formatBytes(tab.size)}
           </span>
           <button type="button" className="dv-btn" onClick={handleExportCsv}>
             <Download size={13} />
-            <span>Export CSV</span>
+            <span>CSV</span>
           </button>
         </div>
       </div>
@@ -302,14 +316,22 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
         <div className="dv-har-main">
           <div className="dv-har-scroll" ref={scrollRef}>
             <div className="dv-har-head">
-              <span style={{ width: 46 }}>#</span>
-              <span style={{ width: 64 }}>Status</span>
-              <span style={{ width: 68 }}>Method</span>
+              <button type="button" className="dv-har-th" style={{ width: 46 }} onClick={() => toggleSort('idx')}>
+                # {renderSortIcon('idx')}
+              </button>
+              <button type="button" className="dv-har-th" style={{ width: 64 }} onClick={() => toggleSort('status')}>
+                Status {renderSortIcon('status')}
+              </button>
+              <span style={{ width: 62 }}>Method</span>
               <span style={{ flex: 1, minWidth: 160 }}>URL Path</span>
-              <span style={{ width: 140 }}>Domain</span>
-              <span style={{ width: 80 }}>Type</span>
-              <span style={{ width: 78, textAlign: 'right' }}>Size</span>
-              <span style={{ width: 110, textAlign: 'right' }}>Time</span>
+              <span style={{ width: 130 }}>Domain</span>
+              <span style={{ width: 72 }}>Type</span>
+              <button type="button" className="dv-har-th is-right" style={{ width: 78 }} onClick={() => toggleSort('size')}>
+                Size {renderSortIcon('size')}
+              </button>
+              <button type="button" className="dv-har-th is-right" style={{ width: 180 }} onClick={() => toggleSort('time')}>
+                Waterfall ({Math.round(totalSpanMs)} ms) {renderSortIcon('time')}
+              </button>
             </div>
 
             {filtered.length === 0 ? (
@@ -324,12 +346,21 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
                   const statusCls =
                     e.status >= 500
                       ? 'is-5xx'
-                      : e.status >= 400
+                      : e.status >= 400 || e.status === 0
                       ? 'is-4xx'
                       : e.status >= 300
                       ? 'is-3xx'
                       : 'is-2xx';
-                  const barPct = Math.min(100, Math.max(4, Math.round((e.timeMs / maxTimeMs) * 100)));
+
+                  const leftPct = Math.min(96, Math.max(0, (e.startOffsetMs / totalSpanMs) * 100));
+                  const widthPct = Math.min(100 - leftPct, Math.max(2, (e.timeMs / totalSpanMs) * 100));
+                  const phaseTotal = Math.max(
+                    0.1,
+                    e.timings.dns + e.timings.connect + e.timings.ssl + e.timings.wait + e.timings.receive + e.timings.blocked + e.timings.send
+                  );
+                  const connW = ((e.timings.dns + e.timings.connect + e.timings.ssl) / phaseTotal) * 100;
+                  const waitW = (e.timings.wait / phaseTotal) * 100;
+                  const recvW = Math.max(0, 100 - connW - waitW);
 
                   return (
                     <div
@@ -345,26 +376,35 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
                         {e.idx}
                       </span>
                       <span className={`dv-har-cell is-mono dv-har-status ${statusCls}`} style={{ width: 64 }}>
-                        {e.status || '—'}
+                        {e.status || 'ERR'}
                       </span>
-                      <span className="dv-har-cell is-mono" style={{ width: 68 }}>
+                      <span className="dv-har-cell is-mono" style={{ width: 62 }}>
                         {e.method}
                       </span>
                       <span className="dv-har-cell" style={{ flex: 1, minWidth: 160 }} title={e.url}>
                         {e.path}
                       </span>
-                      <span className="dv-har-cell" style={{ width: 140, color: 'var(--text-secondary)' }} title={e.domain}>
+                      <span className="dv-har-cell" style={{ width: 130, color: 'var(--text-secondary)' }} title={e.domain}>
                         {e.domain}
                       </span>
-                      <span className="dv-har-cell is-mono" style={{ width: 80, color: 'var(--text-muted)' }}>
+                      <span className="dv-har-cell is-mono" style={{ width: 72, color: 'var(--text-muted)' }}>
                         {e.resourceType}
                       </span>
                       <span className="dv-har-cell is-mono" style={{ width: 78, justifyContent: 'flex-end' }}>
                         {formatBytes(e.size)}
                       </span>
-                      <span className="dv-har-cell is-mono dv-har-time" style={{ width: 110 }}>
-                        <span className="dv-har-bar" style={{ width: `${barPct}%` }} />
-                        <span className="dv-har-ms">{Math.round(e.timeMs)} ms</span>
+                      <span className="dv-har-cell is-mono dv-har-wf" style={{ width: 180 }}>
+                        <span className="dv-har-wf-track">
+                          <span
+                            className="dv-har-wf-seg"
+                            style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          >
+                            {connW > 0 && <i className="is-conn" style={{ width: `${connW}%` }} />}
+                            {waitW > 0 && <i className="is-wait" style={{ width: `${waitW}%` }} />}
+                            {recvW > 0 && <i className="is-recv" style={{ width: `${recvW}%` }} />}
+                          </span>
+                        </span>
+                        <span className="dv-har-ms">{Math.round(e.timeMs)}ms</span>
                       </span>
                     </div>
                   );
@@ -381,14 +421,14 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
                     {selectedEntry.method} {selectedEntry.status}
                   </span>
                   <div className="dv-segmented">
-                    {(['headers', 'payload', 'response'] as const).map((t) => (
+                    {(['headers', 'payload', 'response', 'timings'] as const).map((t) => (
                       <button
                         key={t}
                         type="button"
                         className={`dv-segmented-btn ${drawerTab === t ? 'is-active' : ''}`}
                         onClick={() => setDrawerTab(t)}
                       >
-                        {t === 'headers' ? 'Headers' : t === 'payload' ? 'Payload' : 'Response'}
+                        {t.charAt(0).toUpperCase() + t.slice(1)}
                       </button>
                     ))}
                   </div>
@@ -407,17 +447,41 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
                 <div className="dv-drawer-field">
                   <div className="dv-drawer-key">
                     <span>Request URL</span>
-                    <button
-                      type="button"
-                      className="dv-json-mini-btn"
-                      onClick={() =>
-                        void copyToClipboard(selectedEntry.url).then((ok) =>
-                          onNotify(ok ? 'Copied URL' : 'Copy failed', ok ? 'info' : 'warn')
-                        )
-                      }
-                    >
-                      <Copy size={10} /> Copy
-                    </button>
+                    <div className="dv-toolbar-group" style={{ gap: 4 }}>
+                      <button
+                        type="button"
+                        className="dv-json-mini-btn"
+                        onClick={() =>
+                          void copyToClipboard(buildCurlCommand(selectedEntry)).then((ok) =>
+                            onNotify(ok ? 'Copied cURL command' : 'Copy failed', ok ? 'info' : 'warn')
+                          )
+                        }
+                      >
+                        <Terminal size={10} /> cURL
+                      </button>
+                      <button
+                        type="button"
+                        className="dv-json-mini-btn"
+                        onClick={() =>
+                          void copyToClipboard(buildFetchSnippet(selectedEntry)).then((ok) =>
+                            onNotify(ok ? 'Copied fetch() snippet' : 'Copy failed', ok ? 'info' : 'warn')
+                          )
+                        }
+                      >
+                        <Code2 size={10} /> fetch
+                      </button>
+                      <button
+                        type="button"
+                        className="dv-json-mini-btn"
+                        onClick={() =>
+                          void copyToClipboard(selectedEntry.url).then((ok) =>
+                            onNotify(ok ? 'Copied URL' : 'Copy failed', ok ? 'info' : 'warn')
+                          )
+                        }
+                      >
+                        <Copy size={10} /> URL
+                      </button>
+                    </div>
                   </div>
                   <div className="dv-drawer-val">{selectedEntry.url}</div>
                 </div>
@@ -454,14 +518,81 @@ export default function HarViewer({ tab, onNotify, searchInputRef }: ViewerProps
                 )}
 
                 {drawerTab === 'response' && (
-                  <pre className="dv-raw-paper" style={{ padding: 12, fontSize: 12 }}>
-                    {formatMaybeJson(selectedEntry.resBody) || '(Response body not captured in HAR)'}
-                  </pre>
+                  <>
+                    {inlineImageDataUri && (
+                      <div className="dv-har-img-preview">
+                        <img src={inlineImageDataUri} alt={selectedEntry.path} />
+                      </div>
+                    )}
+                    {highlightedResponse ? (
+                      <pre className="dv-raw-paper" style={{ padding: 12, fontSize: 12 }}>
+                        <code
+                          className="hljs"
+                          dangerouslySetInnerHTML={{ __html: highlightedResponse }}
+                        />
+                      </pre>
+                    ) : (
+                      <pre className="dv-raw-paper" style={{ padding: 12, fontSize: 12 }}>
+                        {formatMaybeJson(selectedEntry.resBody) || '(Response body not captured in HAR)'}
+                      </pre>
+                    )}
+                  </>
+                )}
+
+                {drawerTab === 'timings' && (
+                  <div className="dv-har-timings">
+                    {(
+                      [
+                        ['Queue / Blocked', selectedEntry.timings.blocked, 'var(--text-muted)'],
+                        ['DNS Lookup', selectedEntry.timings.dns, '#0f766e'],
+                        ['TCP Connect', selectedEntry.timings.connect, '#b45309'],
+                        ['TLS / SSL', selectedEntry.timings.ssl, '#c2410c'],
+                        ['Request Send', selectedEntry.timings.send, '#334155'],
+                        ['Waiting (TTFB)', selectedEntry.timings.wait, 'var(--accent)'],
+                        ['Content Download', selectedEntry.timings.receive, '#0b7a3e'],
+                      ] as const
+                    ).map(([label, ms, color]) => {
+                      const pct = Math.min(100, Math.max(0, (ms / Math.max(1, selectedEntry.timeMs)) * 100));
+                      return (
+                        <div key={label} className="dv-har-trow">
+                          <span className="dv-har-tlabel">{label}</span>
+                          <span className="dv-har-tbar-bg">
+                            <span
+                              className="dv-har-tbar-fill"
+                              style={{ width: `${pct}%`, background: color }}
+                            />
+                          </span>
+                          <span className="dv-har-tms">{ms.toFixed(1)} ms</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </aside>
           )}
         </div>
+      )}
+
+      {mode === 'network' && (
+        <footer className="dv-status-bar">
+          <div className="dv-status-left">
+            <span>
+              <strong>{formatNumber(filtered.length)}</strong> requests
+            </span>
+            {summary.failed > 0 && (
+              <span style={{ color: 'var(--sem-error-fg)' }}>
+                <strong>{summary.failed}</strong> failed
+              </span>
+            )}
+            <span className="dv-status-muted">Transfer: {formatBytes(summary.totalTransfer)}</span>
+          </div>
+          <div className="dv-status-right">
+            <span className="dv-status-muted">
+              Slowest: {Math.round(summary.slowestMs)} ms · Total finish: {Math.round(totalSpanMs)} ms
+            </span>
+          </div>
+        </footer>
       )}
     </div>
   );

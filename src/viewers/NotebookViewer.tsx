@@ -3,17 +3,21 @@ import 'katex/dist/katex.min.css';
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Copy,
   Download,
   Eye,
   EyeOff,
+  Hash,
   List,
   Printer,
   Search,
   X,
+  ZoomIn,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import { TocSidebar } from '../components/TocSidebar';
 import type { TocHeading, ViewerProps } from '../types';
@@ -27,6 +31,7 @@ import { renderMarkdown } from '../utils/markdownRenderer';
 interface RawNbOutput {
   output_type?: string;
   name?: string;
+  execution_count?: number | null;
   text?: string | string[];
   data?: Record<string, string | string[]>;
   ename?: string;
@@ -51,14 +56,11 @@ interface RawNotebook {
   nbformat?: number;
 }
 
+type CellFilter = 'all' | 'code' | 'markdown' | 'errors';
+
 function joinSource(src: string | string[] | undefined): string {
   if (!src) return '';
   return Array.isArray(src) ? src.join('') : String(src);
-}
-
-function stripAnsi(str: string): string {
-  // eslint-disable-next-line no-control-regex
-  return str.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
 }
 
 function escapeHtml(str: string): string {
@@ -72,6 +74,148 @@ function sanitizeImageBase64(raw: string | string[]): string {
   return joinSource(raw).replace(/\s+/g, '');
 }
 
+const ANSI_COLOR_CLASS: Record<number, string> = {
+  30: 'dv-ansi-muted',
+  31: 'dv-ansi-red',
+  32: 'dv-ansi-green',
+  33: 'dv-ansi-amber',
+  34: 'dv-ansi-blue',
+  35: 'dv-ansi-coral',
+  36: 'dv-ansi-teal',
+  37: 'dv-ansi-fg',
+  90: 'dv-ansi-muted',
+  91: 'dv-ansi-red',
+  92: 'dv-ansi-green',
+  93: 'dv-ansi-amber',
+  94: 'dv-ansi-blue',
+  95: 'dv-ansi-coral',
+  96: 'dv-ansi-teal',
+  97: 'dv-ansi-fg',
+};
+
+function renderAnsiText(input: string): ReactNode {
+  // Handle carriage returns inside tqdm / progress bars nicely by keeping last frame per line
+  const cleaned = input.replace(/[^\n]*\r(?!\n)/g, '');
+  // eslint-disable-next-line no-control-regex
+  const re = /\x1b\[([0-9;]*)m/g;
+  const parts: ReactNode[] = [];
+  let lastIndex = 0;
+  let bold = false;
+  let colorCls = '';
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = re.exec(cleaned)) !== null) {
+    if (match.index > lastIndex) {
+      const seg = cleaned.slice(lastIndex, match.index);
+      const cls = [bold ? 'dv-ansi-bold' : '', colorCls].filter(Boolean).join(' ');
+      parts.push(
+        cls ? (
+          <span key={keyIdx++} className={cls}>
+            {seg}
+          </span>
+        ) : (
+          seg
+        )
+      );
+    }
+    lastIndex = re.lastIndex;
+
+    const codes = (match[1] || '0').split(';').map(Number);
+    for (const code of codes) {
+      if (code === 0 || Number.isNaN(code)) {
+        bold = false;
+        colorCls = '';
+      } else if (code === 1) {
+        bold = true;
+      } else if (code === 22) {
+        bold = false;
+      } else if (code === 39) {
+        colorCls = '';
+      } else if (ANSI_COLOR_CLASS[code]) {
+        colorCls = ANSI_COLOR_CLASS[code];
+      }
+    }
+  }
+
+  if (lastIndex < cleaned.length) {
+    const tail = cleaned.slice(lastIndex);
+    const cls = [bold ? 'dv-ansi-bold' : '', colorCls].filter(Boolean).join(' ');
+    parts.push(
+      cls ? (
+        <span key={keyIdx++} className={cls}>
+          {tail}
+        </span>
+      ) : (
+        tail
+      )
+    );
+  }
+
+  return parts.length > 0 ? parts : cleaned;
+}
+
+function splitHighlightedCodeLines(source: string, lang: string): string[] {
+  const hlLang = hljs.getLanguage(lang) ? lang : 'python';
+  let html = '';
+  try {
+    html = hljs.highlight(source, { language: hlLang }).value;
+  } catch {
+    html = escapeHtml(source);
+  }
+  const rawLines = html.split(/\r?\n/);
+  const result: string[] = [];
+  let openTags: string[] = [];
+
+  for (const line of rawLines) {
+    const prefix = openTags.join('');
+    const tagRegex = /<\/?span(?:\s+[^>]*)?>/g;
+    let m: RegExpExecArray | null;
+    while ((m = tagRegex.exec(line)) !== null) {
+      if (m[0] === '</span>') {
+        openTags.pop();
+      } else {
+        openTags.push(m[0]);
+      }
+    }
+    const suffix = '</span>'.repeat(openTags.length);
+    result.push(`${prefix}${line}${suffix}`);
+  }
+  return result;
+}
+
+function StreamBlock({ text, isStderr }: { text: string; isStderr?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const lineCount = useMemo(() => text.split(/\r?\n/).length, [text]);
+  const isLong = lineCount > 24;
+
+  return (
+    <div className="dv-jlab-stream-wrap">
+      <pre
+        className={`dv-nb-stream ${isStderr ? 'is-stderr' : ''} ${
+          isLong && !expanded ? 'is-clamped' : ''
+        }`}
+      >
+        {renderAnsiText(text)}
+      </pre>
+      {isLong && (
+        <button
+          type="button"
+          className="dv-jlab-expand-btn"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          <span>
+            {expanded
+              ? 'Collapse long output'
+              : `Show full output (${formatNumber(lineCount)} lines)`}
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function NotebookViewer({
   tab,
   onChangeKind,
@@ -81,10 +225,17 @@ export default function NotebookViewer({
 }: ViewerProps) {
   const [mode, setMode] = useState<'notebook' | 'raw'>('notebook');
   const [showOutputs, setShowOutputs] = useState(true);
+  const [showLineNumbers, setShowLineNumbers] = useState(false);
+  const [cellFilter, setCellFilter] = useState<CellFilter>('all');
   const [showToc, setShowToc] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > 960 : true
   );
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+  const [activeCellIdx, setActiveCellIdx] = useState<number>(0);
+  const [collapsedInputs, setCollapsedInputs] = useState<Set<number>>(() => new Set());
+  const [collapsedOutputs, setCollapsedOutputs] = useState<Set<number>>(() => new Set());
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
   const [query, setQuery] = useState('');
   const [matchCount, setMatchCount] = useState(0);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
@@ -100,6 +251,14 @@ export default function NotebookViewer({
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
+  useEffect(() => {
+    setActiveCellIdx(0);
+    setCollapsedInputs(new Set());
+    setCollapsedOutputs(new Set());
+    setCellFilter('all');
+    setLightboxSrc(null);
+  }, [tab.id]);
+
   const decoded = useMemo(
     () => decodeBuffer(tab.buffer, tab.encoding),
     [tab.buffer, tab.encoding]
@@ -114,19 +273,29 @@ export default function NotebookViewer({
         ? nb.worksheets![0].cells!
         : null;
       if (!cells) {
-        return { error: 'Not a valid Jupyter Notebook (.ipynb) file', cells: [], lang: 'python' };
+        return {
+          error: 'Not a valid Jupyter Notebook (.ipynb) file',
+          cells: [] as RawNbCell[],
+          lang: 'python',
+          kernelName: 'Python',
+        };
       }
       const lang = (
         nb.metadata?.kernelspec?.language ||
         nb.metadata?.language_info?.name ||
         'python'
       ).toLowerCase();
-      return { error: null, cells, lang };
+      const kernelName =
+        nb.metadata?.kernelspec?.display_name ||
+        nb.metadata?.language_info?.name ||
+        'Python 3';
+      return { error: null, cells, lang, kernelName };
     } catch (err) {
       return {
         error: err instanceof Error ? err.message : 'Invalid JSON in notebook',
         cells: [] as RawNbCell[],
         lang: 'python',
+        kernelName: 'Notebook',
       };
     }
   }, [decoded.text]);
@@ -154,28 +323,26 @@ export default function NotebookViewer({
           cellType: 'markdown' as const,
           source,
           mdHtml: rewrittenHtml,
-          codeHtml: '',
+          codeLines: [] as string[],
           executionCount: null,
           outputs: [] as RawNbOutput[],
+          hasError: false,
         };
       }
 
       if (cellType === 'code') {
-        const hlLang = hljs.getLanguage(parsed.lang) ? parsed.lang : 'python';
-        let codeHtml = '';
-        try {
-          codeHtml = hljs.highlight(source, { language: hlLang }).value;
-        } catch {
-          codeHtml = escapeHtml(source);
-        }
+        const codeLines = splitHighlightedCodeLines(source, parsed.lang);
+        const outputs = Array.isArray(cell.outputs) ? cell.outputs : [];
+        const hasError = outputs.some((o) => o.output_type === 'error');
         return {
           idx,
           cellType: 'code' as const,
           source,
           mdHtml: '',
-          codeHtml,
+          codeLines,
           executionCount: cell.execution_count ?? null,
-          outputs: Array.isArray(cell.outputs) ? cell.outputs : [],
+          outputs,
+          hasError,
         };
       }
 
@@ -184,14 +351,29 @@ export default function NotebookViewer({
         cellType: 'raw' as const,
         source,
         mdHtml: '',
-        codeHtml: '',
+        codeLines: [] as string[],
         executionCount: null,
         outputs: [] as RawNbOutput[],
+        hasError: false,
       };
     });
 
     return { items, headings };
   }, [parsed]);
+
+  const errorCount = useMemo(
+    () => renderedCells.items.filter((c) => c.hasError).length,
+    [renderedCells.items]
+  );
+
+  const visibleCells = useMemo(() => {
+    if (cellFilter === 'all') return renderedCells.items;
+    if (cellFilter === 'code') return renderedCells.items.filter((c) => c.cellType === 'code');
+    if (cellFilter === 'markdown') {
+      return renderedCells.items.filter((c) => c.cellType === 'markdown');
+    }
+    return renderedCells.items.filter((c) => c.hasError);
+  }, [renderedCells.items, cellFilter]);
 
   useEffect(() => {
     setActiveHeadingId(renderedCells.headings[0]?.id ?? null);
@@ -215,7 +397,7 @@ export default function NotebookViewer({
     marksRef.current = marks;
     setMatchCount(marks.length);
     if (marks.length > 0) focusDomMatch(marks, 0);
-  }, [query, mode, renderedCells, showOutputs]);
+  }, [query, mode, renderedCells, showOutputs, cellFilter]);
 
   useEffect(() => {
     if (marksRef.current.length > 0) {
@@ -223,6 +405,43 @@ export default function NotebookViewer({
       focusDomMatch(marksRef.current, idx);
     }
   }, [activeMatchIdx]);
+
+  // Keyboard J/K navigation across cells + Esc to close lightbox
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && lightboxSrc) {
+        e.stopPropagation();
+        setLightboxSrc(null);
+        return;
+      }
+      if (mode !== 'notebook' || visibleCells.length === 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        const pos = visibleCells.findIndex((c) => c.idx === activeCellIdx);
+        const nextCell = visibleCells[Math.min(visibleCells.length - 1, pos + 1)] ?? visibleCells[0];
+        setActiveCellIdx(nextCell.idx);
+        scrollRef.current
+          ?.querySelector(`[data-nb-cell="${nextCell.idx}"]`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        const pos = visibleCells.findIndex((c) => c.idx === activeCellIdx);
+        const prevCell = visibleCells[Math.max(0, pos <= 0 ? 0 : pos - 1)] ?? visibleCells[0];
+        setActiveCellIdx(prevCell.idx);
+        scrollRef.current
+          ?.querySelector(`[data-nb-cell="${prevCell.idx}"]`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode, visibleCells, activeCellIdx, lightboxSrc]);
 
   const stepMatch = (delta: 1 | -1) => {
     if (matchCount === 0) return;
@@ -236,6 +455,24 @@ export default function NotebookViewer({
     if (window.innerWidth <= 960) setShowToc(false);
     const target = scrollRef.current?.querySelector(`#${CSS.escape(id)}`);
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const toggleCollapseInput = (cellIdx: number) => {
+    setCollapsedInputs((prev) => {
+      const next = new Set(prev);
+      if (next.has(cellIdx)) next.delete(cellIdx);
+      else next.add(cellIdx);
+      return next;
+    });
+  };
+
+  const toggleCollapseOutput = (cellIdx: number) => {
+    setCollapsedOutputs((prev) => {
+      const next = new Set(prev);
+      if (next.has(cellIdx)) next.delete(cellIdx);
+      else next.add(cellIdx);
+      return next;
+    });
   };
 
   const handleExportPy = () => {
@@ -257,81 +494,96 @@ export default function NotebookViewer({
     onNotify(`Exported code cells to ${outName}`);
   };
 
-  const renderOutput = (out: RawNbOutput, oIdx: number) => {
+  const handleExportMd = () => {
+    const md = renderedCells.items
+      .map((c) => {
+        if (c.cellType === 'markdown') return c.source;
+        if (c.cellType === 'code') return `\`\`\`${parsed.lang}\n${c.source}\n\`\`\``;
+        return c.source;
+      })
+      .join('\n\n');
+    const outName = `${stripExtension(tab.name)}.md`;
+    downloadBlob(md, outName, 'text/markdown;charset=utf-8');
+    onNotify(`Exported notebook to ${outName}`);
+  };
+
+  const renderOutputBody = (out: RawNbOutput) => {
     if (out.output_type === 'stream') {
-      const txt = stripAnsi(joinSource(out.text));
+      const txt = joinSource(out.text);
       if (!txt) return null;
-      return (
-        <pre
-          key={oIdx}
-          className={`dv-nb-stream ${out.name === 'stderr' ? 'is-stderr' : ''}`}
-        >
-          {txt}
-        </pre>
-      );
+      return <StreamBlock text={txt} isStderr={out.name === 'stderr'} />;
     }
 
     if (out.output_type === 'error') {
-      const tb = stripAnsi((out.traceback ?? [`${out.ename ?? 'Error'}: ${out.evalue ?? ''}`]).join('\n'));
-      return (
-        <pre key={oIdx} className="dv-nb-error">
-          {tb}
-        </pre>
-      );
+      const tb = (out.traceback ?? [`${out.ename ?? 'Error'}: ${out.evalue ?? ''}`]).join('\n');
+      return <pre className="dv-nb-error">{renderAnsiText(tb)}</pre>;
     }
 
     const data = out.data;
     if (!data) return null;
 
     if (data['image/png']) {
+      const src = `data:image/png;base64,${sanitizeImageBase64(data['image/png'])}`;
       return (
-        <div key={oIdx} className="dv-nb-media">
-          <img
-            src={`data:image/png;base64,${sanitizeImageBase64(data['image/png'])}`}
-            alt="Notebook output"
-          />
-        </div>
+        <button
+          type="button"
+          className="dv-jlab-media-btn"
+          onClick={() => setLightboxSrc(src)}
+          title="Click to zoom chart"
+        >
+          <img src={src} alt="Notebook chart output" />
+          <span className="dv-jlab-media-zoom">
+            <ZoomIn size={12} /> Zoom
+          </span>
+        </button>
       );
     }
     if (data['image/jpeg']) {
+      const src = `data:image/jpeg;base64,${sanitizeImageBase64(data['image/jpeg'])}`;
       return (
-        <div key={oIdx} className="dv-nb-media">
-          <img
-            src={`data:image/jpeg;base64,${sanitizeImageBase64(data['image/jpeg'])}`}
-            alt="Notebook output"
-          />
-        </div>
+        <button
+          type="button"
+          className="dv-jlab-media-btn"
+          onClick={() => setLightboxSrc(src)}
+          title="Click to zoom chart"
+        >
+          <img src={src} alt="Notebook chart output" />
+          <span className="dv-jlab-media-zoom">
+            <ZoomIn size={12} /> Zoom
+          </span>
+        </button>
       );
     }
     if (data['image/svg+xml']) {
       const svgText = joinSource(data['image/svg+xml']);
+      const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
       return (
-        <div key={oIdx} className="dv-nb-media">
-          <img
-            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`}
-            alt="Notebook SVG output"
-          />
-        </div>
+        <button
+          type="button"
+          className="dv-jlab-media-btn"
+          onClick={() => setLightboxSrc(src)}
+          title="Click to zoom SVG chart"
+        >
+          <img src={src} alt="Notebook SVG output" />
+          <span className="dv-jlab-media-zoom">
+            <ZoomIn size={12} /> Zoom
+          </span>
+        </button>
       );
     }
     if (data['text/html']) {
       const cleanHtml = DOMPurify.sanitize(joinSource(data['text/html']), {
-        ADD_ATTR: ['colspan', 'rowspan', 'border', 'class'],
+        ADD_ATTR: ['colspan', 'rowspan', 'border', 'class', 'style'],
       });
       return (
         <div
-          key={oIdx}
-          className="dv-nb-html dv-prose"
+          className="dv-jlab-html dv-prose"
           dangerouslySetInnerHTML={{ __html: cleanHtml }}
         />
       );
     }
     if (data['text/plain']) {
-      return (
-        <pre key={oIdx} className="dv-nb-stream">
-          {stripAnsi(joinSource(data['text/plain']))}
-        </pre>
-      );
+      return <StreamBlock text={joinSource(data['text/plain'])} />;
     }
 
     return null;
@@ -364,19 +616,62 @@ export default function NotebookViewer({
             </button>
           </div>
 
-          {mode === 'notebook' && renderedCells.headings.length > 0 && (
-            <button
-              type="button"
-              className={`dv-btn ${showToc ? 'is-active' : ''}`}
-              onClick={() => setShowToc((v) => !v)}
-            >
-              <List size={13} />
-              <span>Contents ({renderedCells.headings.length})</span>
-            </button>
-          )}
-
           {mode === 'notebook' && (
             <>
+              {renderedCells.headings.length > 0 && (
+                <button
+                  type="button"
+                  className={`dv-btn ${showToc ? 'is-active' : ''}`}
+                  onClick={() => setShowToc((v) => !v)}
+                >
+                  <List size={13} />
+                  <span>Outline ({renderedCells.headings.length})</span>
+                </button>
+              )}
+
+              <div className="dv-segmented" role="group" aria-label="Filter cells">
+                <button
+                  type="button"
+                  className={`dv-segmented-btn ${cellFilter === 'all' ? 'is-active' : ''}`}
+                  onClick={() => setCellFilter('all')}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  className={`dv-segmented-btn ${cellFilter === 'code' ? 'is-active' : ''}`}
+                  onClick={() => setCellFilter('code')}
+                >
+                  Code
+                </button>
+                <button
+                  type="button"
+                  className={`dv-segmented-btn ${cellFilter === 'markdown' ? 'is-active' : ''}`}
+                  onClick={() => setCellFilter('markdown')}
+                >
+                  MD
+                </button>
+                {errorCount > 0 && (
+                  <button
+                    type="button"
+                    className={`dv-segmented-btn ${cellFilter === 'errors' ? 'is-active' : ''}`}
+                    onClick={() => setCellFilter('errors')}
+                  >
+                    Errors ({errorCount})
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className={`dv-btn ${showLineNumbers ? 'is-active' : ''}`}
+                onClick={() => setShowLineNumbers((v) => !v)}
+                title="Toggle code line numbers"
+              >
+                <Hash size={13} />
+                <span>Lines</span>
+              </button>
+
               <button
                 type="button"
                 className={`dv-btn ${showOutputs ? 'is-active' : ''}`}
@@ -462,11 +757,15 @@ export default function NotebookViewer({
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
-            {parsed.lang} · {renderedCells.items.length} cells · {formatBytes(tab.size)}
+            {parsed.kernelName} · {renderedCells.items.length} cells · {formatBytes(tab.size)}
           </span>
           <button type="button" className="dv-btn" onClick={handleExportPy}>
             <Download size={13} />
-            <span>Export .py</span>
+            <span>.py</span>
+          </button>
+          <button type="button" className="dv-btn" onClick={handleExportMd}>
+            <Download size={13} />
+            <span>.md</span>
           </button>
           <button
             type="button"
@@ -503,70 +802,244 @@ export default function NotebookViewer({
           />
         )}
 
-        <div className="dv-doc-scroll" ref={scrollRef}>
+        <div className="dv-doc-scroll dv-jlab-desk" ref={scrollRef}>
           {mode === 'raw' ? (
             <pre className="dv-raw-paper">{decoded.text}</pre>
           ) : (
-            <div className="dv-nb-sheet" ref={docRef}>
-              {renderedCells.items.map((cell) => {
-                if (cell.cellType === 'markdown') {
+            <div className="dv-jlab-notebook" ref={docRef}>
+              {visibleCells.length === 0 ? (
+                <div className="dv-state-box" style={{ minHeight: 200 }}>
+                  <p>No notebook cells match the current filter.</p>
+                </div>
+              ) : (
+                visibleCells.map((cell) => {
+                  const isActive = activeCellIdx === cell.idx;
+                  const inputCollapsed = collapsedInputs.has(cell.idx);
+                  const outputCollapsed = collapsedOutputs.has(cell.idx);
+
+                  if (cell.cellType === 'markdown') {
+                    return (
+                      <div
+                        key={cell.idx}
+                        data-nb-cell={cell.idx}
+                        className={`dv-jlab-cell is-md ${isActive ? 'is-active' : ''}`}
+                        onClick={() => setActiveCellIdx(cell.idx)}
+                      >
+                        <div className="dv-jlab-gutter">
+                          <button
+                            type="button"
+                            className="dv-jlab-collapser"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleCollapseInput(cell.idx);
+                            }}
+                            title={inputCollapsed ? 'Expand markdown cell' : 'Collapse markdown cell'}
+                            aria-label="Toggle markdown cell"
+                          />
+                          <span className="dv-jlab-prompt" />
+                        </div>
+                        <div className="dv-jlab-body">
+                          {inputCollapsed ? (
+                            <button
+                              type="button"
+                              className="dv-jlab-collapsed-pill"
+                              onClick={() => toggleCollapseInput(cell.idx)}
+                            >
+                              ··· Markdown collapsed
+                            </button>
+                          ) : (
+                            <div
+                              className="dv-jlab-md dv-prose"
+                              dangerouslySetInnerHTML={{ __html: cell.mdHtml }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (cell.cellType === 'raw') {
+                    return (
+                      <div
+                        key={cell.idx}
+                        data-nb-cell={cell.idx}
+                        className={`dv-jlab-cell is-raw ${isActive ? 'is-active' : ''}`}
+                        onClick={() => setActiveCellIdx(cell.idx)}
+                      >
+                        <div className="dv-jlab-gutter">
+                          <span className="dv-jlab-collapser is-static" />
+                          <span className="dv-jlab-prompt">raw</span>
+                        </div>
+                        <div className="dv-jlab-body">
+                          <pre className="dv-jlab-raw-box">{cell.source}</pre>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const execText =
+                    cell.executionCount === null ? '[ ]:' : `[${cell.executionCount}]:`;
+
                   return (
                     <div
                       key={cell.idx}
-                      className="dv-nb-cell is-md dv-prose"
-                      dangerouslySetInnerHTML={{ __html: cell.mdHtml }}
-                    />
-                  );
-                }
+                      data-nb-cell={cell.idx}
+                      className={`dv-jlab-cell is-code ${isActive ? 'is-active' : ''}`}
+                      onClick={() => setActiveCellIdx(cell.idx)}
+                    >
+                      <div className="dv-jlab-input-row">
+                        <div className="dv-jlab-gutter">
+                          <button
+                            type="button"
+                            className="dv-jlab-collapser"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleCollapseInput(cell.idx);
+                            }}
+                            title={inputCollapsed ? 'Expand code input' : 'Collapse code input'}
+                            aria-label="Toggle code input"
+                          />
+                          <span className="dv-jlab-prompt is-in">{execText}</span>
+                        </div>
 
-                if (cell.cellType === 'raw') {
-                  return (
-                    <div key={cell.idx} className="dv-nb-cell is-raw">
-                      <pre className="dv-nb-stream">{cell.source}</pre>
+                        <div className="dv-jlab-body">
+                          {inputCollapsed ? (
+                            <button
+                              type="button"
+                              className="dv-jlab-collapsed-pill"
+                              onClick={() => toggleCollapseInput(cell.idx)}
+                            >
+                              ··· ({cell.codeLines.length} lines hidden)
+                            </button>
+                          ) : (
+                            <div className="dv-jlab-code-box">
+                              <button
+                                type="button"
+                                className="dv-jlab-code-copy"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void copyToClipboard(cell.source).then((ok) =>
+                                    onNotify(
+                                      ok ? 'Copied code cell' : 'Copy failed',
+                                      ok ? 'info' : 'warn'
+                                    )
+                                  );
+                                }}
+                                title="Copy cell source"
+                              >
+                                <Copy size={11} />
+                                <span>Copy</span>
+                              </button>
+                              <pre className="dv-jlab-code-pre">
+                                <code className="hljs">
+                                  {cell.codeLines.map((htmlLine, lIdx) => (
+                                    <div key={lIdx} className="dv-jlab-code-line">
+                                      {showLineNumbers && (
+                                        <span className="dv-jlab-ln">{lIdx + 1}</span>
+                                      )}
+                                      <span
+                                        className="dv-jlab-lc"
+                                        dangerouslySetInnerHTML={{
+                                          __html: htmlLine || ' ',
+                                        }}
+                                      />
+                                    </div>
+                                  ))}
+                                </code>
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {showOutputs && cell.outputs.length > 0 && (
+                        <div className="dv-jlab-outputs">
+                          {outputCollapsed ? (
+                            <div className="dv-jlab-output-row">
+                              <div className="dv-jlab-gutter">
+                                <button
+                                  type="button"
+                                  className="dv-jlab-collapser"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleCollapseOutput(cell.idx);
+                                  }}
+                                  title="Expand cell outputs"
+                                />
+                                <span className="dv-jlab-prompt" />
+                              </div>
+                              <div className="dv-jlab-body">
+                                <button
+                                  type="button"
+                                  className="dv-jlab-collapsed-pill"
+                                  onClick={() => toggleCollapseOutput(cell.idx)}
+                                >
+                                  ··· {cell.outputs.length} output
+                                  {cell.outputs.length > 1 ? 's' : ''} hidden
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            cell.outputs.map((out, oIdx) => {
+                              const body = renderOutputBody(out);
+                              if (!body) return null;
+                              const isExecResult = out.output_type === 'execute_result';
+                              const outPrompt = isExecResult
+                                ? `[${out.execution_count ?? cell.executionCount ?? ' '}]:`
+                                : '';
+                              return (
+                                <div key={oIdx} className="dv-jlab-output-row">
+                                  <div className="dv-jlab-gutter">
+                                    <button
+                                      type="button"
+                                      className="dv-jlab-collapser"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleCollapseOutput(cell.idx);
+                                      }}
+                                      title="Collapse outputs"
+                                    />
+                                    <span className="dv-jlab-prompt is-out">{outPrompt}</span>
+                                  </div>
+                                  <div className="dv-jlab-body">{body}</div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
-                }
-
-                return (
-                  <div key={cell.idx} className="dv-nb-cell is-code">
-                    <div className="dv-nb-code-card">
-                      <div className="dv-nb-code-head">
-                        <span className="dv-nb-exec">
-                          In [{cell.executionCount === null ? ' ' : cell.executionCount}]
-                        </span>
-                        <button
-                          type="button"
-                          className="dv-code-copy"
-                          onClick={() =>
-                            void copyToClipboard(cell.source).then((ok) =>
-                              onNotify(ok ? 'Copied code cell' : 'Copy failed', ok ? 'info' : 'warn')
-                            )
-                          }
-                        >
-                          <Copy size={11} />
-                          <span>Copy</span>
-                        </button>
-                      </div>
-                      <pre className="dv-nb-code-pre">
-                        <code
-                          className="hljs"
-                          dangerouslySetInnerHTML={{ __html: cell.codeHtml }}
-                        />
-                      </pre>
-                    </div>
-
-                    {showOutputs && cell.outputs.length > 0 && (
-                      <div className="dv-nb-outputs">
-                        {cell.outputs.map((out, oIdx) => renderOutput(out, oIdx))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                })
+              )}
             </div>
           )}
         </div>
       </div>
+
+      {lightboxSrc && (
+        <div
+          className="dv-jlab-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enlarged notebook chart"
+          onClick={() => setLightboxSrc(null)}
+        >
+          <button
+            type="button"
+            className="dv-btn dv-btn--icon dv-jlab-lightbox-close"
+            onClick={() => setLightboxSrc(null)}
+            aria-label="Close chart zoom"
+          >
+            <X size={16} />
+          </button>
+          <img
+            src={lightboxSrc}
+            alt="Enlarged notebook chart output"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
     </div>
   );
 }

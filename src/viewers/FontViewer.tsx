@@ -1,7 +1,7 @@
-import { Download, Type } from 'lucide-react';
+import { Code2, Copy, Download, Moon, Sun, Type } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ViewerProps } from '../types';
-import { downloadBlob } from '../utils/clipboard';
+import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes } from '../utils/formatBytes';
 
@@ -25,12 +25,39 @@ const PRESETS: Array<{ id: string; label: string; sample: string }> = [
 
 const WATERFALL_SIZES = [12, 16, 20, 28, 36, 48] as const;
 
+const GLYPH_SET = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).concat([
+  '€',
+  '£',
+  '¥',
+  '§',
+  '¶',
+  '©',
+  '®',
+  '™',
+  '°',
+  '±',
+  '×',
+  '÷',
+  '—',
+  '…',
+]);
+
 export default function FontViewer({ tab, onNotify }: ViewerProps) {
   const [familyName, setFamilyName] = useState<string>('sans-serif');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sampleText, setSampleText] = useState(PRESETS[0].sample);
   const [previewSize, setPreviewSize] = useState(34);
+  const [letterSpacingEm, setLetterSpacingEm] = useState(0);
+  const [lineHeight, setLineHeight] = useState(1.35);
+  const [features, setFeatures] = useState<{
+    liga: boolean;
+    tnum: boolean;
+    smcp: boolean;
+    zero: boolean;
+  }>({ liga: true, tnum: false, smcp: false, zero: false });
+  const [darkCard, setDarkCard] = useState(false);
+  const [selectedGlyph, setSelectedGlyph] = useState<string>('A');
 
   useEffect(() => {
     let cancelled = false;
@@ -64,11 +91,35 @@ export default function FontViewer({ tab, onNotify }: ViewerProps) {
     };
   }, [tab.id, tab.buffer]);
 
+  const fontFeatureSettings = [
+    `"liga" ${features.liga ? 1 : 0}`,
+    `"tnum" ${features.tnum ? 1 : 0}`,
+    `"smcp" ${features.smcp ? 1 : 0}`,
+    `"zero" ${features.zero ? 1 : 0}`,
+  ].join(', ');
+
+  const specimenStyle: React.CSSProperties = {
+    fontFamily: familyName,
+    letterSpacing: `${letterSpacingEm}em`,
+    lineHeight,
+    fontFeatureSettings,
+  };
+
+  const handleCopyCss = () => {
+    const cleanFamily = stripExtension(tab.name).replace(/[^a-zA-Z0-9 _-]/g, '') || 'CustomFont';
+    const css = `@font-face {\n  font-family: '${cleanFamily}';\n  src: url('./${tab.name}');\n  font-display: swap;\n}\n\n.specimen {\n  font-family: '${cleanFamily}', sans-serif;\n  letter-spacing: ${letterSpacingEm}em;\n  line-height: ${lineHeight};\n  font-feature-settings: ${fontFeatureSettings};\n}`;
+    void copyToClipboard(css).then((ok) =>
+      onNotify(ok ? 'Copied @font-face CSS snippet' : 'Copy failed', ok ? 'info' : 'warn')
+    );
+  };
+
   const handleDownload = () => {
     const mime = getMimeType(tab.name, 'font');
     downloadBlob(tab.buffer, tab.name, mime);
     onNotify(`Downloaded ${tab.name}`);
   };
+
+  const glyphHex = `U+${selectedGlyph.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
 
   return (
     <div className="dv-font-wrap">
@@ -87,7 +138,7 @@ export default function FontViewer({ tab, onNotify }: ViewerProps) {
             ))}
           </div>
 
-          <label className="dv-font-slider">
+          <label className="dv-font-slider" title="Font size">
             <Type size={13} />
             <span>{previewSize}px</span>
             <input
@@ -98,10 +149,61 @@ export default function FontViewer({ tab, onNotify }: ViewerProps) {
               onChange={(e) => setPreviewSize(Number(e.target.value))}
             />
           </label>
+
+          <label className="dv-font-slider" title="Letter spacing">
+            <span>Track {letterSpacingEm >= 0 ? `+${letterSpacingEm}` : letterSpacingEm}em</span>
+            <input
+              type="range"
+              min={-0.05}
+              max={0.25}
+              step={0.01}
+              value={letterSpacingEm}
+              onChange={(e) => setLetterSpacingEm(Number(e.target.value))}
+            />
+          </label>
+
+          <label className="dv-font-slider" title="Line height">
+            <span>Lead {lineHeight}</span>
+            <input
+              type="range"
+              min={1}
+              max={2.2}
+              step={0.05}
+              value={lineHeight}
+              onChange={(e) => setLineHeight(Number(e.target.value))}
+            />
+          </label>
+
+          <div className="dv-segmented" role="group" aria-label="OpenType features">
+            {(['liga', 'tnum', 'smcp', 'zero'] as const).map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className={`dv-segmented-btn ${features[tag] ? 'is-active' : ''}`}
+                onClick={() => setFeatures((f) => ({ ...f, [tag]: !f[tag] }))}
+                title={`Toggle OpenType feature ${tag}`}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="dv-btn dv-btn--icon"
+            onClick={() => setDarkCard((d) => !d)}
+            title="Toggle specimen card theme"
+          >
+            {darkCard ? <Sun size={13} /> : <Moon size={13} />}
+          </button>
         </div>
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">{formatBytes(tab.size)}</span>
+          <button type="button" className="dv-btn" onClick={handleCopyCss}>
+            <Code2 size={13} />
+            <span>Copy CSS</span>
+          </button>
           <button type="button" className="dv-btn" onClick={handleDownload}>
             <Download size={13} />
             <span>Download</span>
@@ -122,7 +224,7 @@ export default function FontViewer({ tab, onNotify }: ViewerProps) {
         </div>
       ) : (
         <div className="dv-font-scroll">
-          <div className="dv-font-sheet">
+          <div className={`dv-font-sheet ${darkCard ? 'is-dark-card' : ''}`}>
             <input
               type="text"
               className="dv-font-input"
@@ -133,7 +235,7 @@ export default function FontViewer({ tab, onNotify }: ViewerProps) {
 
             <div
               className="dv-font-hero"
-              style={{ fontFamily: familyName, fontSize: previewSize }}
+              style={{ ...specimenStyle, fontSize: previewSize }}
             >
               {sampleText || 'Type above to preview glyphs…'}
             </div>
@@ -144,7 +246,7 @@ export default function FontViewer({ tab, onNotify }: ViewerProps) {
                   <span className="dv-font-wf-label">{sz}px</span>
                   <div
                     className="dv-font-wf-sample"
-                    style={{ fontFamily: familyName, fontSize: sz }}
+                    style={{ ...specimenStyle, fontSize: sz }}
                   >
                     {sampleText || PRESETS[0].sample}
                   </div>
@@ -152,10 +254,44 @@ export default function FontViewer({ tab, onNotify }: ViewerProps) {
               ))}
             </div>
 
-            <div className="dv-font-charset" style={{ fontFamily: familyName }}>
-              <div>ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
-              <div>abcdefghijklmnopqrstuvwxyz</div>
-              <div>0123456789 !@#$%^&amp;*()-_=+[]&#123;&#125;;:&apos;&quot;,&lt;.&gt;/?\|~`</div>
+            <div className="dv-font-glyph-section">
+              <div className="dv-font-glyph-header">
+                <div className="dv-font-glyph-spot">
+                  <span className="dv-font-glyph-big" style={{ fontFamily: familyName }}>
+                    {selectedGlyph}
+                  </span>
+                  <div className="dv-font-glyph-meta">
+                    <strong>{glyphHex}</strong>
+                    <span>HTML: &amp;#{selectedGlyph.codePointAt(0)};</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="dv-btn"
+                  onClick={() =>
+                    void copyToClipboard(selectedGlyph).then((ok) =>
+                      onNotify(ok ? `Copied glyph ${selectedGlyph}` : 'Copy failed', ok ? 'info' : 'warn')
+                    )
+                  }
+                >
+                  <Copy size={12} />
+                  <span>Copy Glyph</span>
+                </button>
+              </div>
+
+              <div className="dv-font-glyph-grid" style={{ fontFamily: familyName }}>
+                {GLYPH_SET.map((g, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={`dv-font-glyph-cell ${selectedGlyph === g ? 'is-active' : ''}`}
+                    onClick={() => setSelectedGlyph(g)}
+                    title={`${g} (U+${g.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>

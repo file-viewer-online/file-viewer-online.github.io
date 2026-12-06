@@ -1,37 +1,125 @@
-import { Box, Download, Grid, RotateCcw, RotateCw } from 'lucide-react';
+import {
+  Axis3d,
+  Box,
+  Camera,
+  Download,
+  Eye,
+  EyeOff,
+  Grid,
+  Layers,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Scissors,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type * as ThreeTypes from 'three';
 import type { ViewerProps } from '../types';
 import { getTabArrayBuffer, getTabBlob } from '../types';
-import { downloadBlob } from '../utils/clipboard';
+import { downloadBlob, stripExtension } from '../utils/clipboard';
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
+import { parse3mfToThreeGroup } from '../utils/threemfParser';
 
 type StageBg = 'studio' | 'light' | 'dark';
+type ShadingMode = 'lit' | 'clay' | 'normals';
+type ViewPreset = 'iso' | 'front' | 'top' | 'right' | 'left' | 'back';
 
 interface ModelStats {
   vertices: number;
   triangles: number;
   dims: [number, number, number];
+  unitSuffix: string;
+}
+
+interface PartItem {
+  id: string;
+  name: string;
+  triangles: number;
+}
+
+function unitShortLabel(unit: string): string {
+  switch (unit.toLowerCase()) {
+    case 'millimeter':
+      return 'mm';
+    case 'centimeter':
+      return 'cm';
+    case 'meter':
+      return 'm';
+    case 'inch':
+      return 'in';
+    case 'foot':
+      return 'ft';
+    case 'micron':
+      return 'um';
+    default:
+      return '';
+  }
 }
 
 export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const ext = (tab.name.split('/').pop() ?? '').toLowerCase().split('.').pop() ?? '';
+  const defaultUpAxis: 'z' | 'y' = ext === '3mf' || ext === 'stl' ? 'z' : 'y';
+
+  const canvasHostRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<ModelStats | null>(null);
+  const [parts, setParts] = useState<PartItem[]>([]);
+  const [hiddenPartIds, setHiddenPartIds] = useState<Set<string>>(() => new Set());
+  const [soloPartId, setSoloPartId] = useState<string | null>(null);
+  const [showParts, setShowParts] = useState(false);
+
+  const [upAxis, setUpAxis] = useState<'z' | 'y'>(defaultUpAxis);
+  const [shading, setShading] = useState<ShadingMode>('lit');
   const [wireframe, setWireframe] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
+  const [showBounds, setShowBounds] = useState(false);
   const [autoRotate, setAutoRotate] = useState(false);
   const [stageBg, setStageBg] = useState<StageBg>('studio');
 
+  const [sliceEnabled, setSliceEnabled] = useState(false);
+  const [slicePct, setSlicePct] = useState(65);
+
+  const [animClips, setAnimClips] = useState<string[]>([]);
+  const [activeAnimIdx, setActiveAnimIdx] = useState(0);
+  const [animPlaying, setAnimPlaying] = useState(true);
+
   const controlsRef = useRef<{
-    reset: () => void;
+    setView: (preset: ViewPreset) => void;
+    setUpAxis: (axis: 'z' | 'y') => void;
+    setShading: (mode: ShadingMode) => void;
     setWireframe: (v: boolean) => void;
     setGrid: (v: boolean) => void;
+    setBounds: (v: boolean) => void;
     setAutoRotate: (v: boolean) => void;
     setBg: (b: StageBg) => void;
+    setClip: (enabled: boolean, pct: number) => void;
+    setPartVisibility: (hidden: Set<string>, solo: string | null) => void;
+    setAnimation: (idx: number, playing: boolean) => void;
+    snapshotPng: () => Promise<Blob | null>;
   } | null>(null);
+
+  useEffect(() => {
+    setUpAxis(defaultUpAxis);
+    setHiddenPartIds(new Set());
+    setSoloPartId(null);
+    setSliceEnabled(false);
+    setSlicePct(65);
+    setShading('lit');
+    setWireframe(false);
+    setShowBounds(false);
+    setAutoRotate(false);
+  }, [tab.id, defaultUpAxis]);
+
+  useEffect(() => {
+    controlsRef.current?.setUpAxis(upAxis);
+  }, [upAxis]);
+
+  useEffect(() => {
+    controlsRef.current?.setShading(shading);
+  }, [shading]);
 
   useEffect(() => {
     controlsRef.current?.setWireframe(wireframe);
@@ -42,6 +130,10 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
   }, [showGrid]);
 
   useEffect(() => {
+    controlsRef.current?.setBounds(showBounds);
+  }, [showBounds]);
+
+  useEffect(() => {
     controlsRef.current?.setAutoRotate(autoRotate);
   }, [autoRotate]);
 
@@ -50,7 +142,43 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
   }, [stageBg]);
 
   useEffect(() => {
-    const host = containerRef.current;
+    controlsRef.current?.setClip(sliceEnabled, slicePct);
+  }, [sliceEnabled, slicePct]);
+
+  useEffect(() => {
+    controlsRef.current?.setPartVisibility(hiddenPartIds, soloPartId);
+  }, [hiddenPartIds, soloPartId]);
+
+  useEffect(() => {
+    controlsRef.current?.setAnimation(activeAnimIdx, animPlaying);
+  }, [activeAnimIdx, animPlaying]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '1') controlsRef.current?.setView('iso');
+      else if (e.key === '2') controlsRef.current?.setView('front');
+      else if (e.key === '3') controlsRef.current?.setView('top');
+      else if (e.key === '4') controlsRef.current?.setView('right');
+      else if (e.key === '5') controlsRef.current?.setView('left');
+      else if (e.key === '6') controlsRef.current?.setView('back');
+      else if (e.key === 'r' || e.key === 'R') controlsRef.current?.setView('iso');
+      else if (e.key === ' ') {
+        e.preventDefault();
+        setAutoRotate((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    const host = canvasHostRef.current;
     if (!host) return;
 
     let cancelled = false;
@@ -61,6 +189,9 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
     setLoading(true);
     setError(null);
     setStats(null);
+    setParts([]);
+    setAnimClips([]);
+    setShowParts(false);
 
     (async () => {
       const [THREE, { OrbitControls }, buffer] = await Promise.all([
@@ -71,12 +202,14 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
 
       if (cancelled) return;
 
-      const ext = (tab.name.split('/').pop() ?? '').toLowerCase().split('.').pop() ?? '';
       let rootObj: ThreeTypes.Object3D;
+      let unitSuffix = '';
+      let loadedAnimations: ThreeTypes.AnimationClip[] = [];
 
       if (ext === '3mf') {
-        const { ThreeMFLoader } = await import('three/examples/jsm/loaders/3MFLoader.js');
-        rootObj = new ThreeMFLoader().parse(buffer);
+        const res3mf = await parse3mfToThreeGroup(THREE, buffer);
+        rootObj = res3mf.group;
+        unitSuffix = unitShortLabel(res3mf.unit);
       } else if (ext === 'stl') {
         const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js');
         const geom = new STLLoader().parse(buffer);
@@ -87,8 +220,11 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
           vertexColors: hasColors,
           roughness: 0.45,
           metalness: 0.12,
+          side: THREE.DoubleSide,
         });
-        rootObj = new THREE.Mesh(geom, mat);
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.name = stripExtension(tab.name) || 'STL Mesh';
+        rootObj = mesh;
       } else if (ext === 'ply') {
         const { PLYLoader } = await import('three/examples/jsm/loaders/PLYLoader.js');
         const geom = new PLYLoader().parse(buffer);
@@ -100,30 +236,51 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
             vertexColors: hasColors,
             roughness: 0.45,
             metalness: 0.1,
+            side: THREE.DoubleSide,
           });
-          rootObj = new THREE.Mesh(geom, mat);
+          const mesh = new THREE.Mesh(geom, mat);
+          mesh.name = stripExtension(tab.name) || 'PLY Mesh';
+          rootObj = mesh;
         } else {
           const mat = new THREE.PointsMaterial({
             size: 0.04,
             vertexColors: hasColors,
             color: hasColors ? 0xffffff : 0x7ea6d8,
           });
-          rootObj = new THREE.Points(geom, mat);
+          const pts = new THREE.Points(geom, mat);
+          pts.name = stripExtension(tab.name) || 'Point Cloud';
+          rootObj = pts;
         }
       } else if (ext === 'obj') {
         const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js');
         const text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
         rootObj = new OBJLoader().parse(text);
       } else if (ext === 'glb' || ext === 'gltf') {
-        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const [{ GLTFLoader }, { DRACOLoader }, { MeshoptDecoder }] = await Promise.all([
+          import('three/examples/jsm/loaders/GLTFLoader.js'),
+          import('three/examples/jsm/loaders/DRACOLoader.js'),
+          import('three/examples/jsm/libs/meshopt_decoder.module.js'),
+        ]);
+        await MeshoptDecoder.ready;
+        const dracoLoader = new DRACOLoader();
+        dracoLoader.setDecoderPath('./draco/');
         const loader = new GLTFLoader();
-        const gltf = await new Promise<{ scene: ThreeTypes.Group }>((resolve, reject) => {
-          loader.parse(buffer, '', resolve, reject);
-        });
-        rootObj = gltf.scene;
+        loader.setDRACOLoader(dracoLoader);
+        loader.setMeshoptDecoder(MeshoptDecoder);
+        try {
+          const payload =
+            ext === 'gltf' ? new TextDecoder('utf-8', { fatal: false }).decode(buffer) : buffer;
+          const gltf = await loader.parseAsync(payload, '');
+          rootObj = gltf.scene;
+          loadedAnimations = gltf.animations ?? [];
+        } finally {
+          dracoLoader.dispose();
+        }
       } else if (ext === 'fbx') {
         const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
-        rootObj = new FBXLoader().parse(buffer, '');
+        const group = new FBXLoader().parse(buffer, '');
+        rootObj = group;
+        loadedAnimations = (group as unknown as { animations?: ThreeTypes.AnimationClip[] }).animations ?? [];
       } else {
         throw new Error(`Unsupported 3D format: .${ext}`);
       }
@@ -145,70 +302,131 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(width, height);
-      host.innerHTML = '';
+      renderer.localClippingEnabled = true;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.0;
+
+      const { RoomEnvironment } = await import('three/examples/jsm/environments/RoomEnvironment.js');
+      const roomEnv = new RoomEnvironment();
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envRT = pmrem.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      if (cancelled) {
+        envRT.dispose();
+        pmrem.dispose();
+        renderer.dispose();
+        return;
+      }
+      scene.environment = envRT.texture;
+
+      // Mount solely inside the dedicated childless canvas host
+      while (host.firstChild) {
+        host.removeChild(host.firstChild);
+      }
       host.appendChild(renderer.domElement);
 
-      // Lighting rig
-      const hemi = new THREE.HemisphereLight(0xffffff, 0x3b4252, 1.35);
+      // Studio lighting rig
+      const hemi = new THREE.HemisphereLight(0xffffff, 0x3b4252, 1.1);
       scene.add(hemi);
-      const dir1 = new THREE.DirectionalLight(0xffffff, 1.6);
-      dir1.position.set(1, 2, 1.4);
+      const dir1 = new THREE.DirectionalLight(0xffffff, 1.35);
+      dir1.position.set(1.2, 2.2, 1.5);
       scene.add(dir1);
-      const dir2 = new THREE.DirectionalLight(0x9bb8ff, 0.65);
-      dir2.position.set(-1.2, -0.5, -1);
+      const dir2 = new THREE.DirectionalLight(0x9bb8ff, 0.55);
+      dir2.position.set(-1.3, -0.5, -1.1);
       scene.add(dir2);
 
-      // Normalize materials & compute stats
-      const trackedMaterials: ThreeTypes.Material[] = [];
+      // Collect parts and original materials
+      const clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
+      const clayMaterial = new THREE.MeshStandardMaterial({
+        color: 0xd8dee9,
+        roughness: 0.78,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+      });
+      const normalsMaterial = new THREE.MeshNormalMaterial({
+        side: THREE.DoubleSide,
+      });
+
+      const meshRecords: Array<{
+        id: string;
+        obj: ThreeTypes.Object3D;
+        isMesh: boolean;
+        origMat: ThreeTypes.Material | ThreeTypes.Material[];
+      }> = [];
+      const allMaterials = new Set<ThreeTypes.Material>([clayMaterial, normalsMaterial]);
+      const collectedParts: PartItem[] = [];
+
       let totalVerts = 0;
       let totalTris = 0;
+      let partCounter = 1;
 
       rootObj.traverse((child) => {
         const mesh = child as ThreeTypes.Mesh;
-        if ((mesh.isMesh || (child as ThreeTypes.Points).isPoints) && mesh.geometry) {
+        const pts = child as ThreeTypes.Points;
+        if ((mesh.isMesh || pts.isPoints) && mesh.geometry) {
           const pos = mesh.geometry.attributes.position;
           if (pos) totalVerts += pos.count;
-          if (mesh.isMesh) {
-            const idx = mesh.geometry.index;
-            totalTris += idx ? Math.floor(idx.count / 3) : pos ? Math.floor(pos.count / 3) : 0;
+          const triCount = mesh.isMesh
+            ? mesh.geometry.index
+              ? Math.floor(mesh.geometry.index.count / 3)
+              : pos
+              ? Math.floor(pos.count / 3)
+              : 0
+            : 0;
+          totalTris += triCount;
 
-            if (!mesh.material) {
-              mesh.material = new THREE.MeshStandardMaterial({
-                color: 0x7ea6d8,
-                roughness: 0.45,
-                metalness: 0.12,
-              });
-            }
-            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-            for (const m of mats) {
-              trackedMaterials.push(m);
-              if ('wireframe' in m) {
-                (m as ThreeTypes.MeshStandardMaterial).wireframe = wireframe;
-              }
-            }
+          if (mesh.isMesh && !mesh.material) {
+            mesh.material = new THREE.MeshStandardMaterial({
+              color: 0x7ea6d8,
+              roughness: 0.45,
+              metalness: 0.12,
+              side: THREE.DoubleSide,
+            });
           }
+
+          const origMat = mesh.material;
+          if (origMat) {
+            const arr = Array.isArray(origMat) ? origMat : [origMat];
+            arr.forEach((m) => allMaterials.add(m));
+          }
+
+          const partId = `part-${partCounter}`;
+          const partName = child.name?.trim() || `Part ${partCounter}`;
+          partCounter += 1;
+
+          meshRecords.push({
+            id: partId,
+            obj: child,
+            isMesh: Boolean(mesh.isMesh),
+            origMat,
+          });
+          collectedParts.push({
+            id: partId,
+            name: partName,
+            triangles: triCount,
+          });
         }
       });
 
-      const rawBox = new THREE.Box3().setFromObject(rootObj);
-      const rawSize = new THREE.Vector3();
-      const rawCenter = new THREE.Vector3();
-      rawBox.getSize(rawSize);
-      rawBox.getCenter(rawCenter);
+      setParts(collectedParts);
+      if (collectedParts.length > 1) {
+        setShowParts(true);
+      }
 
-      // Center X/Z at 0 and sit Y base cleanly on y=0 grid plane
-      rootObj.position.set(-rawCenter.x, -rawBox.min.y, -rawCenter.z);
       scene.add(rootObj);
 
-      const fittedBox = new THREE.Box3().setFromObject(rootObj);
-      const sphere = new THREE.Sphere();
-      fittedBox.getBoundingSphere(sphere);
-      const radius = Math.max(sphere.radius, 0.5);
-
-      const gridSize = Math.pow(10, Math.ceil(Math.log10(radius * 4)));
-      const grid = new THREE.GridHelper(gridSize, 20, 0x4b5563, 0x2d3340);
+      const grid = new THREE.GridHelper(100, 20, 0x4b5563, 0x2d3340);
       grid.visible = showGrid;
       scene.add(grid);
+
+      const boundsBox = new THREE.Box3();
+      const boxHelper = new THREE.Box3Helper(boundsBox, 0x4c9aff);
+      boxHelper.visible = showBounds;
+      scene.add(boxHelper);
+
+      const axesHelper = new THREE.AxesHelper(10);
+      axesHelper.visible = showBounds;
+      scene.add(axesHelper);
 
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
@@ -216,44 +434,169 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       controls.autoRotate = autoRotate;
       controls.autoRotateSpeed = 1.6;
 
-      const resetCamera = () => {
+      let currentSphere = new THREE.Sphere();
+      let currentHeight = 1;
+      let currentClipEnabled = sliceEnabled;
+      let currentClipPct = slicePct;
+
+      const updateClipConstant = () => {
+        if (!currentClipEnabled) {
+          clipPlane.constant = 1e9;
+        } else {
+          clipPlane.constant = Math.max(0.001, currentHeight * (currentClipPct / 100) + currentHeight * 0.004);
+        }
+      };
+
+      const applyPreset = (preset: ViewPreset) => {
+        const radius = Math.max(currentSphere.radius, 0.5);
         const dist = radius * 2.4;
         camera.near = Math.max(0.001, dist / 2000);
         camera.far = Math.max(1000, dist * 50);
         camera.updateProjectionMatrix();
-        camera.position.set(dist * 0.72, sphere.center.y + dist * 0.55, dist * 0.72);
-        controls.target.copy(sphere.center);
+
+        const c = currentSphere.center;
+        if (preset === 'front') {
+          camera.position.set(c.x, c.y, c.z + dist);
+        } else if (preset === 'back') {
+          camera.position.set(c.x, c.y, c.z - dist);
+        } else if (preset === 'top') {
+          camera.position.set(c.x, c.y + dist, c.z + 0.001 * dist);
+        } else if (preset === 'right') {
+          camera.position.set(c.x + dist, c.y, c.z);
+        } else if (preset === 'left') {
+          camera.position.set(c.x - dist, c.y, c.z);
+        } else {
+          camera.position.set(c.x + dist * 0.72, c.y + dist * 0.55, c.z + dist * 0.72);
+        }
+        controls.target.copy(c);
         controls.update();
       };
-      resetCamera();
+
+      let gridHelperRef = grid;
+
+      const orientAndFit = (axis: 'z' | 'y') => {
+        rootObj.rotation.set(axis === 'z' ? -Math.PI / 2 : 0, 0, 0);
+        rootObj.position.set(0, 0, 0);
+        rootObj.updateMatrixWorld(true);
+
+        const box = new THREE.Box3().setFromObject(rootObj);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+
+        rootObj.position.set(-center.x, -box.min.y, -center.z);
+        rootObj.updateMatrixWorld(true);
+
+        const fitted = new THREE.Box3().setFromObject(rootObj);
+        fitted.getBoundingSphere(currentSphere);
+        const radius = Math.max(currentSphere.radius, 0.5);
+        currentHeight = Math.max(size.y, 0.01);
+
+        // Rebuild Grid & Axes scaled cleanly to object bounds
+        const newGridSize = Math.pow(10, Math.ceil(Math.log10(radius * 4)));
+        scene.remove(gridHelperRef);
+        gridHelperRef.geometry.dispose();
+        (gridHelperRef.material as ThreeTypes.Material).dispose();
+        gridHelperRef = new THREE.GridHelper(newGridSize, 20, 0x4b5563, 0x2d3340);
+        gridHelperRef.visible = showGrid;
+        scene.add(gridHelperRef);
+
+        boundsBox.copy(fitted);
+        axesHelper.scale.setScalar(radius * 0.08);
+        updateClipConstant();
+        applyPreset('iso');
+
+        setStats({
+          vertices: totalVerts,
+          triangles: totalTris,
+          dims: [
+            Number(size.x.toFixed(2)),
+            Number(size.y.toFixed(2)),
+            Number(size.z.toFixed(2)),
+          ],
+          unitSuffix,
+        });
+      };
+
+      orientAndFit(upAxis);
+
+      const applyMaterialSettings = (mode: ShadingMode, wf: boolean, clip: boolean, pct: number) => {
+        currentClipEnabled = clip;
+        currentClipPct = pct;
+        updateClipConstant();
+
+        for (const rec of meshRecords) {
+          if (!rec.isMesh) continue;
+          const m = rec.obj as ThreeTypes.Mesh;
+          m.material = mode === 'clay' ? clayMaterial : mode === 'normals' ? normalsMaterial : rec.origMat;
+        }
+        allMaterials.forEach((mat) => {
+          if ('wireframe' in mat) {
+            (mat as ThreeTypes.MeshStandardMaterial).wireframe = wf;
+          }
+          mat.clippingPlanes = clip ? [clipPlane] : [];
+          mat.needsUpdate = true;
+        });
+      };
+
+      applyMaterialSettings(shading, wireframe, sliceEnabled, slicePct);
+
+      // Animation mixer for GLB / FBX
+      let mixer: ThreeTypes.AnimationMixer | null = null;
+      let activeAction: ThreeTypes.AnimationAction | null = null;
+      let isPlayingAnim = true;
+      if (loadedAnimations.length > 0) {
+        mixer = new THREE.AnimationMixer(rootObj);
+        setAnimClips(loadedAnimations.map((c, i) => c.name || `Clip ${i + 1}`));
+        activeAction = mixer.clipAction(loadedAnimations[0]);
+        activeAction.play();
+      }
 
       controlsRef.current = {
-        reset: resetCamera,
-        setWireframe: (v) => {
-          for (const m of trackedMaterials) {
-            if ('wireframe' in m) {
-              (m as ThreeTypes.MeshStandardMaterial).wireframe = v;
-            }
-          }
-        },
+        setView: applyPreset,
+        setUpAxis: orientAndFit,
+        setShading: (mode) => applyMaterialSettings(mode, wireframe, currentClipEnabled, currentClipPct),
+        setWireframe: (wf) => applyMaterialSettings(shading, wf, currentClipEnabled, currentClipPct),
         setGrid: (v) => {
-          grid.visible = v;
+          gridHelperRef.visible = v;
+        },
+        setBounds: (v) => {
+          boxHelper.visible = v;
+          axesHelper.visible = v;
         },
         setAutoRotate: (v) => {
           controls.autoRotate = v;
         },
         setBg: applySceneBg,
+        setClip: (enabled, pct) => applyMaterialSettings(shading, wireframe, enabled, pct),
+        setPartVisibility: (hidden, solo) => {
+          for (const rec of meshRecords) {
+            if (solo !== null) {
+              rec.obj.visible = rec.id === solo;
+            } else {
+              rec.obj.visible = !hidden.has(rec.id);
+            }
+          }
+        },
+        setAnimation: (idx, playing) => {
+          isPlayingAnim = playing;
+          if (!mixer || !loadedAnimations[idx]) return;
+          const clip = loadedAnimations[idx];
+          if (activeAction?.getClip() !== clip) {
+            activeAction?.stop();
+            activeAction = mixer.clipAction(clip);
+            activeAction.play();
+          }
+        },
+        snapshotPng: () => {
+          renderer.render(scene, camera);
+          return new Promise((resolve) => {
+            renderer.domElement.toBlob((blob) => resolve(blob), 'image/png');
+          });
+        },
       };
 
-      setStats({
-        vertices: totalVerts,
-        triangles: totalTris,
-        dims: [
-          Number(rawSize.x.toFixed(2)),
-          Number(rawSize.y.toFixed(2)),
-          Number(rawSize.z.toFixed(2)),
-        ],
-      });
       setLoading(false);
 
       resizeObs = new ResizeObserver((entries) => {
@@ -265,13 +608,19 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       });
       resizeObs.observe(host);
 
-      const animate = () => {
+      let prevTime = performance.now();
+      const animate = (now: number) => {
         if (cancelled) return;
         rafId = window.requestAnimationFrame(animate);
+        const dt = Math.min(0.1, (now - prevTime) / 1000);
+        prevTime = now;
+        if (mixer && isPlayingAnim) {
+          mixer.update(dt);
+        }
         controls.update();
         renderer.render(scene, camera);
       };
-      animate();
+      rafId = window.requestAnimationFrame(animate);
 
       cleanupScene = () => {
         controlsRef.current = null;
@@ -284,10 +633,19 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
             mats.forEach((mat) => mat.dispose());
           }
         });
-        grid.geometry.dispose();
-        (grid.material as ThreeTypes.Material).dispose();
+        clayMaterial.dispose();
+        normalsMaterial.dispose();
+        gridHelperRef.geometry.dispose();
+        (gridHelperRef.material as ThreeTypes.Material).dispose();
+        boxHelper.dispose();
+        axesHelper.dispose();
+        scene.environment = null;
+        envRT.dispose();
+        pmrem.dispose();
         renderer.dispose();
-        renderer.domElement.remove();
+        if (renderer.domElement.parentNode === host) {
+          host.removeChild(renderer.domElement);
+        }
       };
     })().catch((err) => {
       if (cancelled) return;
@@ -304,6 +662,24 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id, tab.name, tab.buffer, tab.blob]);
 
+  const togglePartVisible = (id: string) => {
+    setSoloPartId(null);
+    setHiddenPartIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSnapshot = async () => {
+    const blob = await controlsRef.current?.snapshotPng();
+    if (!blob) return;
+    const outName = `${stripExtension(tab.name)}-3d.png`;
+    downloadBlob(blob, outName, 'image/png');
+    onNotify(`Saved snapshot ${outName}`);
+  };
+
   const handleDownload = () => {
     const mime = getMimeType(tab.name, 'model3d');
     downloadBlob(getTabBlob(tab, mime), tab.name, mime);
@@ -313,15 +689,60 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
   return (
     <div className="dv-3d-wrap">
       <div className="dv-toolbar">
-        <div className="dv-toolbar-group">
+        <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 200 }}>
+          {parts.length > 0 && (
+            <button
+              type="button"
+              className={`dv-btn ${showParts ? 'is-active' : ''}`}
+              onClick={() => setShowParts((v) => !v)}
+            >
+              <Layers size={13} />
+              <span>Parts ({parts.length})</span>
+            </button>
+          )}
+
+          <div className="dv-segmented" role="group" aria-label="Shading mode">
+            {(['lit', 'clay', 'normals'] as ShadingMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`dv-segmented-btn ${shading === m ? 'is-active' : ''}`}
+                onClick={() => setShading(m)}
+              >
+                {m === 'lit' ? 'Lit' : m === 'clay' ? 'Clay' : 'Normals'}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             className={`dv-btn ${wireframe ? 'is-active' : ''}`}
             onClick={() => setWireframe((v) => !v)}
           >
             <Box size={13} />
-            <span>Wireframe</span>
+            <span>Wire</span>
           </button>
+
+          <button
+            type="button"
+            className={`dv-btn ${sliceEnabled ? 'is-active' : ''}`}
+            onClick={() => setSliceEnabled((v) => !v)}
+            title="Horizontal cross-section plane"
+          >
+            <Scissors size={13} />
+            <span>Slice</span>
+          </button>
+
+          <button
+            type="button"
+            className={`dv-btn ${upAxis === 'z' ? 'is-active' : ''}`}
+            onClick={() => setUpAxis((a) => (a === 'z' ? 'y' : 'z'))}
+            title="Toggle Z-Up (CAD/3MF/STL) vs Y-Up orientation"
+          >
+            <Axis3d size={13} />
+            <span>{upAxis === 'z' ? 'Z-Up' : 'Y-Up'}</span>
+          </button>
+
           <button
             type="button"
             className={`dv-btn ${showGrid ? 'is-active' : ''}`}
@@ -330,25 +751,25 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
             <Grid size={13} />
             <span>Grid</span>
           </button>
+
+          <button
+            type="button"
+            className={`dv-btn ${showBounds ? 'is-active' : ''}`}
+            onClick={() => setShowBounds((v) => !v)}
+            title="Show bounding box & axes"
+          >
+            <span>Box</span>
+          </button>
+
           <button
             type="button"
             className={`dv-btn ${autoRotate ? 'is-active' : ''}`}
             onClick={() => setAutoRotate((v) => !v)}
+            title="Auto spin (Space)"
           >
             <RotateCw size={13} />
             <span>Spin</span>
           </button>
-          <button
-            type="button"
-            className="dv-btn"
-            onClick={() => controlsRef.current?.reset()}
-            title="Reset camera"
-          >
-            <RotateCcw size={13} />
-            <span>Reset</span>
-          </button>
-
-          <span className="dv-divider-v" aria-hidden="true" />
 
           <div className="dv-segmented" role="group" aria-label="Viewport backdrop">
             {(['studio', 'light', 'dark'] as StageBg[]).map((bg) => (
@@ -367,13 +788,23 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
             {stats
-              ? `${formatNumber(stats.triangles)} tris · ${formatNumber(stats.vertices)} verts · ${stats.dims.join('×')} · `
+              ? `${formatNumber(stats.triangles)} tris · ${stats.dims.join('×')}${
+                  stats.unitSuffix ? ` ${stats.unitSuffix}` : ''
+                } · `
               : ''}
             {formatBytes(tab.size)}
           </span>
+          <button
+            type="button"
+            className="dv-btn"
+            onClick={() => void handleSnapshot()}
+            title="Save viewport screenshot as PNG"
+          >
+            <Camera size={13} />
+            <span>PNG</span>
+          </button>
           <button type="button" className="dv-btn" onClick={handleDownload}>
             <Download size={13} />
-            <span>Download</span>
           </button>
         </div>
       </div>
@@ -384,13 +815,133 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         </div>
       )}
 
-      <div className="dv-3d-stage" ref={containerRef}>
-        {loading && (
-          <div className="dv-state-box">
-            <div className="dv-spinner" />
-            <span>Loading 3D viewport…</span>
-          </div>
+      <div className="dv-3d-main">
+        {showParts && parts.length > 0 && (
+          <aside className="dv-3d-sidebar" aria-label="Model parts">
+            <div className="dv-3d-sidebar-head">
+              <span className="dv-toc-title" style={{ margin: 0 }}>
+                Parts ({parts.length})
+              </span>
+              {(soloPartId !== null || hiddenPartIds.size > 0) && (
+                <button
+                  type="button"
+                  className="dv-json-mini-btn"
+                  onClick={() => {
+                    setSoloPartId(null);
+                    setHiddenPartIds(new Set());
+                  }}
+                >
+                  Show all
+                </button>
+              )}
+            </div>
+            <div className="dv-psd-layers-list">
+              {parts.map((p) => {
+                const isVisible = soloPartId !== null ? soloPartId === p.id : !hiddenPartIds.has(p.id);
+                const isSolo = soloPartId === p.id;
+                return (
+                  <div key={p.id} className={`dv-psd-layer-row ${isVisible ? '' : 'is-hidden'}`}>
+                    <button
+                      type="button"
+                      className="dv-3d-eye-btn"
+                      onClick={() => togglePartVisible(p.id)}
+                      title={isVisible ? 'Hide part' : 'Show part'}
+                      aria-label={isVisible ? `Hide ${p.name}` : `Show ${p.name}`}
+                    >
+                      {isVisible ? <Eye size={12} /> : <EyeOff size={12} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="dv-3d-part-name"
+                      onClick={() => setSoloPartId((cur) => (cur === p.id ? null : p.id))}
+                      title={`Click to ${isSolo ? 'exit solo' : 'solo'} ${p.name}`}
+                    >
+                      {p.name}
+                    </button>
+                    <span className="dv-psd-layer-op">{formatNumber(p.triangles)}t</span>
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
         )}
+
+        <div className="dv-3d-stage">
+          <div className="dv-3d-canvas-host" ref={canvasHostRef} />
+
+          {loading && (
+            <div className="dv-3d-overlay">
+              <div className="dv-state-box">
+                <div className="dv-spinner" />
+                <span>Loading 3D viewport…</span>
+              </div>
+            </div>
+          )}
+
+          {!loading && !error && (
+            <div className="dv-3d-hud-top">
+              <div className="dv-segmented" role="group" aria-label="Camera views">
+                {(['iso', 'front', 'top', 'right', 'left', 'back'] as ViewPreset[]).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="dv-segmented-btn"
+                    onClick={() => controlsRef.current?.setView(preset)}
+                  >
+                    {preset.charAt(0).toUpperCase() + preset.slice(1)}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                onClick={() => controlsRef.current?.setView('iso')}
+                title="Reset camera (R)"
+              >
+                <RotateCcw size={13} />
+              </button>
+            </div>
+          )}
+
+          {sliceEnabled && !loading && (
+            <div className="dv-3d-hud-slice">
+              <span>Cross-section: {slicePct}%</span>
+              <input
+                type="range"
+                min={2}
+                max={100}
+                value={slicePct}
+                onChange={(e) => setSlicePct(Number(e.target.value))}
+                aria-label="Cross-section height"
+              />
+            </div>
+          )}
+
+          {animClips.length > 0 && !loading && (
+            <div className="dv-3d-hud-anim">
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                onClick={() => setAnimPlaying((p) => !p)}
+                title={animPlaying ? 'Pause animation' : 'Play animation'}
+              >
+                {animPlaying ? <Pause size={13} /> : <Play size={13} />}
+              </button>
+              <select
+                className="dv-ctrl-select"
+                value={activeAnimIdx}
+                onChange={(e) => setActiveAnimIdx(Number(e.target.value))}
+                aria-label="Animation clip"
+              >
+                {animClips.map((name, idx) => (
+                  <option key={idx} value={idx}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,10 +1,21 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Code2, Database, Download, Play, Search, Table2, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Code2,
+  Copy,
+  Database,
+  Download,
+  Play,
+  Search,
+  Table2,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import type { Database as SqlJsDatabase } from 'sql.js';
 import type { ViewerProps } from '../types';
-import { downloadBlob, stripExtension } from '../utils/clipboard';
+import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { serializeDelimited } from '../utils/csvParser';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
@@ -14,6 +25,13 @@ interface TableInfo {
   type: 'table' | 'view';
   sql: string;
   rowCount: number;
+}
+
+interface ColumnDef {
+  name: string;
+  type: string;
+  notNull: boolean;
+  pk: boolean;
 }
 
 interface QueryGrid {
@@ -29,25 +47,81 @@ function formatSqlCell(val: unknown): string {
   return String(val);
 }
 
+function tryPrettyJson(val: string): string {
+  const t = val.trim();
+  if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
+    try {
+      return JSON.stringify(JSON.parse(t), null, 2);
+    } catch {
+      return val;
+    }
+  }
+  return val;
+}
+
+function computeDynamicWidths(columns: string[], rows: string[][]): number[] {
+  const sampleLimit = Math.min(rows.length, 50);
+  return columns.map((col, cIdx) => {
+    let maxChars = Math.max(col.length + 4, 8);
+    for (let r = 0; r < sampleLimit; r += 1) {
+      const len = (rows[r]?.[cIdx] ?? '').length;
+      if (len > maxChars) maxChars = len;
+    }
+    return Math.min(340, Math.max(110, Math.round(maxChars * 7.8 + 26)));
+  });
+}
+
 export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerProps) {
   const [tables, setTables] = useState<TableInfo[]>([]);
   const [activeTable, setActiveTable] = useState<string>('');
+  const [tableCols, setTableCols] = useState<ColumnDef[]>([]);
   const [grid, setGrid] = useState<QueryGrid>({ columns: [], rows: [] });
   const [sqlInput, setSqlInput] = useState('');
+  const [queryHistory, setQueryHistory] = useState<string[]>([]);
+  const [execTimeMs, setExecTimeMs] = useState<number | null>(null);
   const [showSchema, setShowSchema] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
+  const [sortColIdx, setSortColIdx] = useState<number | null>(null);
+  const [sortAsc, setSortAsc] = useState(true);
+  const [selectedRowIdx, setSelectedRowIdx] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const dbRef = useRef<SqlJsDatabase | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  const loadTablePragma = (db: SqlJsDatabase, tableName: string) => {
+    try {
+      const safe = tableName.replace(/"/g, '""');
+      const res = db.exec(`PRAGMA table_info("${safe}");`);
+      if (res[0]) {
+        setTableCols(
+          res[0].values.map((r) => ({
+            name: String(r[1] ?? ''),
+            type: String(r[2] ?? 'ANY') || 'ANY',
+            notNull: Number(r[3]) === 1,
+            pk: Number(r[5]) > 0,
+          }))
+        );
+      } else {
+        setTableCols([]);
+      }
+    } catch {
+      setTableCols([]);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setTables([]);
+    setTableCols([]);
     setGrid({ columns: [], rows: [] });
+    setQueryHistory([]);
+    setSortColIdx(null);
+    setSelectedRowIdx(null);
+    setExecTimeMs(null);
 
     import('sql.js')
       .then((mod) => {
@@ -86,7 +160,11 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
           const initialSql = `SELECT * FROM "${safe}" LIMIT 5000;`;
           setActiveTable(list[0].name);
           setSqlInput(initialSql);
+          setQueryHistory([initialSql]);
+          loadTablePragma(db, list[0].name);
+          const t0 = performance.now();
           const dataRes = db.exec(initialSql);
+          setExecTimeMs(Number((performance.now() - t0).toFixed(1)));
           if (dataRes[0]) {
             setGrid({
               columns: dataRes[0].columns,
@@ -121,8 +199,14 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
     }
 
     setError(null);
+    setSortColIdx(null);
+    setSelectedRowIdx(null);
     try {
+      const t0 = performance.now();
       const res = db.exec(trimmed);
+      setExecTimeMs(Number((performance.now() - t0).toFixed(1)));
+      setQueryHistory((prev) => [trimmed, ...prev.filter((q) => q !== trimmed)].slice(0, 10));
+
       if (!res[0]) {
         setGrid({ columns: [], rows: [] });
         onNotify('Query returned 0 rows');
@@ -139,20 +223,49 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
 
   const selectTable = (name: string) => {
     setActiveTable(name);
+    if (dbRef.current) loadTablePragma(dbRef.current, name);
     const safe = name.replace(/"/g, '""');
     const q = `SELECT * FROM "${safe}" LIMIT 5000;`;
     setSqlInput(q);
     runSql(q);
   };
 
-  const filteredRows = useMemo(() => {
+  const processedRows = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
-    if (!q) return grid.rows;
-    return grid.rows.filter((row) => row.some((cell) => cell.toLowerCase().includes(q)));
-  }, [grid.rows, filterQuery]);
+    const filtered = q
+      ? grid.rows.filter((row) => row.some((cell) => cell.toLowerCase().includes(q)))
+      : grid.rows;
+
+    if (sortColIdx === null) return filtered;
+    const idx = sortColIdx;
+    return [...filtered].sort((rowA, rowB) => {
+      const va = rowA[idx] ?? '';
+      const vb = rowB[idx] ?? '';
+      if (va === '' && vb === '') return 0;
+      if (va === '') return 1;
+      if (vb === '') return -1;
+      const na = Number(va);
+      const nb = Number(vb);
+      const cmp =
+        va !== '' && vb !== '' && Number.isFinite(na) && Number.isFinite(nb)
+          ? na - nb
+          : va.localeCompare(vb, undefined, { numeric: true });
+      return sortAsc ? cmp : -cmp;
+    });
+  }, [grid.rows, filterQuery, sortColIdx, sortAsc]);
+
+  const colWidths = useMemo(
+    () => computeDynamicWidths(grid.columns, processedRows),
+    [grid.columns, processedRows]
+  );
+
+  const totalTableWidth = useMemo(
+    () => 56 + colWidths.reduce((s, w) => s + w, 0),
+    [colWidths]
+  );
 
   const rowVirtualizer = useVirtualizer({
-    count: filteredRows.length,
+    count: processedRows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 33,
     overscan: 12,
@@ -163,15 +276,43 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
     [tables, activeTable]
   );
 
+  const selectedRow =
+    selectedRowIdx !== null && processedRows[selectedRowIdx] ? processedRows[selectedRowIdx] : null;
+
+  const handleHeaderSort = (cIdx: number) => {
+    if (sortColIdx !== cIdx) {
+      setSortColIdx(cIdx);
+      setSortAsc(true);
+    } else if (sortAsc) {
+      setSortAsc(false);
+    } else {
+      setSortColIdx(null);
+    }
+  };
+
   const handleExportCsv = () => {
     if (grid.columns.length === 0) return;
     const outName = `${stripExtension(tab.name)}-${activeTable || 'query'}.csv`;
     downloadBlob(
-      serializeDelimited([grid.columns, ...filteredRows], ','),
+      serializeDelimited([grid.columns, ...processedRows], ','),
       outName,
       'text/csv;charset=utf-8'
     );
-    onNotify(`Exported ${filteredRows.length} rows to ${outName}`);
+    onNotify(`Exported ${processedRows.length} rows to ${outName}`);
+  };
+
+  const handleExportJson = () => {
+    if (grid.columns.length === 0) return;
+    const objects = processedRows.map((row) => {
+      const obj: Record<string, string> = {};
+      grid.columns.forEach((col, i) => {
+        obj[col] = row[i] ?? '';
+      });
+      return obj;
+    });
+    const outName = `${stripExtension(tab.name)}-${activeTable || 'query'}.json`;
+    downloadBlob(JSON.stringify(objects, null, 2), outName, 'application/json;charset=utf-8');
+    onNotify(`Exported ${objects.length} JSON objects to ${outName}`);
   };
 
   return (
@@ -186,7 +327,7 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
               value={sqlInput}
               onChange={(e) => setSqlInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
                   e.preventDefault();
                   runSql(sqlInput);
                 }
@@ -197,13 +338,43 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
               type="button"
               className="dv-btn dv-btn--primary"
               onClick={() => runSql(sqlInput)}
+              title="Run SQL query (Enter)"
             >
               <Play size={12} />
               <span>Run</span>
             </button>
           </div>
 
-          <div className="dv-search-box" style={{ maxWidth: 220 }}>
+          <select
+            className="dv-ctrl-select"
+            value=""
+            onChange={(e) => {
+              if (!e.target.value) return;
+              setSqlInput(e.target.value);
+              runSql(e.target.value);
+            }}
+            aria-label="SQL presets and query history"
+          >
+            <option value="">Presets / History…</option>
+            <option value="SELECT name, type, sql FROM sqlite_master ORDER BY type, name;">
+              All schema objects
+            </option>
+            <option value="SELECT name, tbl_name FROM sqlite_master WHERE type = 'index';">
+              List indexes
+            </option>
+            {activeTable && (
+              <option value={`PRAGMA table_info("${activeTable.replace(/"/g, '""')}");`}>
+                Column types ({activeTable})
+              </option>
+            )}
+            {queryHistory.map((q, idx) => (
+              <option key={idx} value={q}>
+                History: {q.slice(0, 48)}
+              </option>
+            ))}
+          </select>
+
+          <div className="dv-search-box" style={{ maxWidth: 200 }}>
             <span className="dv-search-icon" aria-hidden="true">
               <Search size={13} />
             </span>
@@ -225,7 +396,7 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
             {!filterQuery && <kbd className="dv-search-kbd">/</kbd>}
             {filterQuery && (
               <span className="dv-search-meta">
-                <span>{filteredRows.length}</span>
+                <span>{processedRows.length}</span>
                 <button
                   type="button"
                   className="dv-search-clear"
@@ -238,21 +409,22 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
             )}
           </div>
 
-          {activeSchema && (
+          {(activeSchema || tableCols.length > 0) && (
             <button
               type="button"
               className={`dv-btn ${showSchema ? 'is-active' : ''}`}
               onClick={() => setShowSchema((v) => !v)}
             >
               <Code2 size={13} />
-              <span>DDL</span>
+              <span>Schema</span>
             </button>
           )}
         </div>
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
-            {tables.length} tables · {formatNumber(filteredRows.length)} rows · {formatBytes(tab.size)}
+            {tables.length} tables · {formatNumber(processedRows.length)} rows
+            {execTimeMs !== null ? ` · ${execTimeMs} ms` : ''} · {formatBytes(tab.size)}
           </span>
           <button
             type="button"
@@ -261,7 +433,16 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
             onClick={handleExportCsv}
           >
             <Download size={13} />
-            <span>Export CSV</span>
+            <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            className="dv-btn"
+            disabled={grid.columns.length === 0}
+            onClick={handleExportJson}
+          >
+            <Download size={13} />
+            <span>JSON</span>
           </button>
         </div>
       </div>
@@ -272,8 +453,22 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
         </div>
       )}
 
-      {showSchema && activeSchema && (
-        <pre className="dv-sql-schema">{activeSchema}</pre>
+      {showSchema && (activeSchema || tableCols.length > 0) && (
+        <div className="dv-sql-schema-panel">
+          {tableCols.length > 0 && (
+            <div className="dv-sql-col-pills">
+              {tableCols.map((c) => (
+                <span key={c.name} className="dv-sql-col-chip">
+                  <strong>{c.name}</strong>
+                  <span>{c.type}</span>
+                  {c.pk && <em>PK</em>}
+                  {c.notNull && !c.pk && <em>NN</em>}
+                </span>
+              ))}
+            </div>
+          )}
+          {activeSchema && <pre className="dv-sql-schema">{activeSchema}</pre>}
+        </div>
       )}
 
       <div className="dv-sql-layout">
@@ -316,35 +511,51 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
             </div>
           ) : (
             <div className="dv-csv-scroll" ref={scrollRef}>
-              <div
-                className="dv-csv-table-inner"
-                style={{ width: 56 + grid.columns.length * 160 }}
-              >
+              <div className="dv-csv-table-inner" style={{ width: totalTableWidth }}>
                 <div className="dv-csv-header" role="row">
                   <div className="dv-csv-rownum-head">#</div>
                   {grid.columns.map((col, idx) => (
-                    <div key={idx} className="dv-csv-th" style={{ width: 160 }}>
+                    <div
+                      key={idx}
+                      className="dv-csv-th is-sortable"
+                      style={{ width: colWidths[idx] }}
+                      onClick={() => handleHeaderSort(idx)}
+                      title={`Sort by ${col}`}
+                    >
                       <span className="dv-csv-th-label">{col}</span>
+                      {sortColIdx === idx && (
+                        <span className="dv-csv-sort-arrow">
+                          {sortAsc ? <ArrowUp size={11} /> : <ArrowDown size={11} />}
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>
 
                 <div className="dv-csv-body" style={{ height: rowVirtualizer.getTotalSize() }}>
                   {rowVirtualizer.getVirtualItems().map((vRow) => {
-                    const row = filteredRows[vRow.index];
+                    const row = processedRows[vRow.index];
                     if (!row) return null;
                     return (
                       <div
                         key={vRow.key}
-                        className={`dv-csv-row ${vRow.index % 2 === 1 ? 'is-alt' : ''}`}
+                        className={`dv-csv-row ${vRow.index % 2 === 1 ? 'is-alt' : ''} ${
+                          selectedRowIdx === vRow.index ? 'is-selected' : ''
+                        }`}
                         style={{
                           height: vRow.size,
                           transform: `translateY(${vRow.start}px)`,
                         }}
+                        onClick={() => setSelectedRowIdx(vRow.index)}
                       >
                         <div className="dv-csv-rownum">{vRow.index + 1}</div>
                         {row.map((val, cIdx) => (
-                          <div key={cIdx} className="dv-csv-cell" style={{ width: 160 }} title={val}>
+                          <div
+                            key={cIdx}
+                            className="dv-csv-cell"
+                            style={{ width: colWidths[cIdx] }}
+                            title={val}
+                          >
                             <span className="dv-csv-cell-text">
                               {val ? (
                                 filterQuery.trim() ? (
@@ -366,6 +577,67 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
             </div>
           )}
         </div>
+
+        {selectedRow && (
+          <aside className="dv-har-drawer" aria-label="Row detail inspector">
+            <div className="dv-drawer-head">
+              <div className="dv-toolbar-group" style={{ gap: 6 }}>
+                <span className="dv-stat-pill">Row #{selectedRowIdx! + 1}</span>
+                <button
+                  type="button"
+                  className="dv-json-mini-btn"
+                  onClick={() => {
+                    const obj: Record<string, string> = {};
+                    grid.columns.forEach((col, i) => {
+                      obj[col] = selectedRow[i] ?? '';
+                    });
+                    void copyToClipboard(JSON.stringify(obj, null, 2)).then((ok) =>
+                      onNotify(ok ? 'Copied row as JSON' : 'Copy failed', ok ? 'info' : 'warn')
+                    );
+                  }}
+                >
+                  <Copy size={10} /> Row JSON
+                </button>
+              </div>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon dv-btn--ghost"
+                onClick={() => setSelectedRowIdx(null)}
+                aria-label="Close row inspector"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="dv-drawer-body">
+              {grid.columns.map((col, idx) => {
+                const rawVal = selectedRow[idx] ?? '';
+                return (
+                  <div key={idx} className="dv-drawer-field">
+                    <div className="dv-drawer-key">
+                      <span>{col}</span>
+                      {rawVal && (
+                        <button
+                          type="button"
+                          className="dv-json-mini-btn"
+                          onClick={() =>
+                            void copyToClipboard(rawVal).then((ok) =>
+                              onNotify(ok ? `Copied ${col}` : 'Copy failed', ok ? 'info' : 'warn')
+                            )
+                          }
+                        >
+                          <Copy size={10} /> Copy
+                        </button>
+                      )}
+                    </div>
+                    <div className="dv-drawer-val">
+                      {rawVal ? tryPrettyJson(rawVal) : <em style={{ opacity: 0.5 }}>NULL</em>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        )}
       </div>
     </div>
   );
