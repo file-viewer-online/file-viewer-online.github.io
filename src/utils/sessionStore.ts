@@ -51,7 +51,7 @@ export async function loadPersistedSession(): Promise<PersistedSession | null> {
             typeof t.id === 'string' &&
             typeof t.kind === 'string' &&
             VALID_FILE_KINDS.has(t.kind) &&
-            t.buffer instanceof ArrayBuffer
+            (t.buffer instanceof ArrayBuffer || t.blob instanceof Blob)
         );
         resolve({
           tabs: validTabs,
@@ -89,10 +89,11 @@ async function writeSessionNow(tabs: OpenFileTab[], activeTabId: string | null):
     let totalBytes = 0;
 
     for (const tab of tabs) {
-      if (tab.buffer.byteLength > MAX_SINGLE_TAB_BYTES) continue;
-      if (totalBytes + tab.buffer.byteLength > MAX_TOTAL_BYTES) continue;
+      const byteSize = Math.max(tab.size, tab.buffer.byteLength, tab.blob?.size ?? 0);
+      if (byteSize > MAX_SINGLE_TAB_BYTES) continue;
+      if (totalBytes + byteSize > MAX_TOTAL_BYTES) continue;
       persistable.push(tab);
-      totalBytes += tab.buffer.byteLength;
+      totalBytes += byteSize;
     }
 
     const payload: PersistedSession = {

@@ -78,6 +78,7 @@ export default function RecordViewer({
 
   const summaryPill = useMemo(() => {
     if (subtype === 'eml') {
+      if (parsedEmail?.snapshotUrl) return 'Web Archive';
       const attCount = parsedEmail?.attachments.length ?? 0;
       return `Email${attCount > 0 ? ` · ${attCount} attachment${attCount > 1 ? 's' : ''}` : ''}`;
     }
@@ -234,6 +235,12 @@ export default function RecordViewer({
                   <>
                     <dt>Date</dt>
                     <dd>{parsedEmail.date}</dd>
+                  </>
+                )}
+                {parsedEmail.snapshotUrl && (
+                  <>
+                    <dt>Source</dt>
+                    <dd>{parsedEmail.snapshotUrl}</dd>
                   </>
                 )}
               </dl>

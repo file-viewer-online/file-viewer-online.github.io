@@ -1,6 +1,7 @@
 import { Download, Film, Music, Repeat } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ViewerProps } from '../types';
+import { getTabBlob } from '../types';
 import { downloadBlob } from '../utils/clipboard';
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes } from '../utils/formatBytes';
@@ -33,7 +34,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
 
   useEffect(() => {
-    const blob = new Blob([tab.buffer], { type: mime });
+    const blob = getTabBlob(tab, mime);
     const url = URL.createObjectURL(blob);
     setBlobUrl(url);
     setDuration(null);
@@ -43,7 +44,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     return () => {
       URL.revokeObjectURL(url);
     };
-  }, [tab.id, tab.buffer, mime]);
+  }, [tab.id, tab.buffer, tab.blob, mime]);
 
   useEffect(() => {
     const el = mediaRef.current;
@@ -54,7 +55,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
   }, [speed, loop, blobUrl]);
 
   const handleDownload = () => {
-    downloadBlob(tab.buffer, tab.name, mime);
+    downloadBlob(getTabBlob(tab, mime), tab.name, mime);
     onNotify(`Downloaded ${tab.name}`);
   };
 

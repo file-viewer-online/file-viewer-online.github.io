@@ -9,7 +9,7 @@ export function DropOverlay() {
         </div>
         <h2 className="dv-drop-overlay-title">Drop to open</h2>
         <p className="dv-drop-overlay-desc">
-          CSV, XLSX, ODS, PDF, DOCX, PPTX, Images, Audio/Video, JSON, MD, Code &amp; ZIP
+          CSV, XLS/XLSX, Parquet, PDF, DOCX, PPTX, EPUB, XMind, PSD, RAW, 3D, Media, Code &amp; Archives
         </p>
       </div>
     </div>

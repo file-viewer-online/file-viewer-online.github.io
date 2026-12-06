@@ -12,6 +12,7 @@ export interface ParsedEmail {
   to: string;
   cc: string;
   date: string;
+  snapshotUrl?: string;
   textBody: string;
   htmlBody: string;
   attachments: EmailAttachment[];
@@ -118,6 +119,15 @@ function parseParam(headerVal: string, param: string): string {
   return (m?.[1] ?? m?.[2] ?? '').trim();
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export function parseEml(rawText: string): ParsedEmail {
   const sepMatch = rawText.match(/\r?\n\r?\n/);
   const sepIdx = sepMatch?.index ?? -1;
@@ -126,14 +136,17 @@ export function parseEml(rawText: string): ParsedEmail {
 
   const headers = parseHeadersMap(headerBlock);
   let textBody = '';
-  let htmlBody = '';
+  let rawHtmlBody = '';
   const attachments: EmailAttachment[] = [];
+  const inlineAssets = new Map<string, string>();
 
   function walkPart(partHeaders: Map<string, string>, body: string, depth: number) {
     if (depth > 4) return;
     const ct = partHeaders.get('content-type') ?? 'text/plain; charset=utf-8';
     const cte = (partHeaders.get('content-transfer-encoding') ?? '').toLowerCase();
     const cd = partHeaders.get('content-disposition') ?? '';
+    const contentId = (partHeaders.get('content-id') ?? '').replace(/^<|>$/g, '').trim();
+    const contentLocation = (partHeaders.get('content-location') ?? '').trim();
     const mimeType = (ct.split(';')[0] ?? 'text/plain').trim().toLowerCase();
     const boundary = parseParam(ct, 'boundary');
 
@@ -162,6 +175,17 @@ export function parseEml(rawText: string): ParsedEmail {
       decodedBytes = new TextEncoder().encode(body);
     }
 
+    if (
+      (contentId || contentLocation) &&
+      mimeType !== 'text/html' &&
+      decodedBytes.byteLength > 0 &&
+      decodedBytes.byteLength <= 2_000_000
+    ) {
+      const dataUri = `data:${mimeType};base64,${bytesToBase64(decodedBytes)}`;
+      if (contentId) inlineAssets.set(`cid:${contentId}`, dataUri);
+      if (contentLocation) inlineAssets.set(contentLocation, dataUri);
+    }
+
     const filename =
       decodeRfc2047Words(parseParam(cd, 'filename') || parseParam(ct, 'name'));
     const isAttachment =
@@ -182,8 +206,8 @@ export function parseEml(rawText: string): ParsedEmail {
         ? decodeWithCharset(decodedBytes, charset)
         : body;
 
-    if (mimeType === 'text/html' && !htmlBody) {
-      htmlBody = DOMPurify.sanitize(decodedText, { WHOLE_DOCUMENT: false });
+    if (mimeType === 'text/html' && !rawHtmlBody) {
+      rawHtmlBody = decodedText;
     } else if (mimeType === 'text/plain' && !textBody) {
       textBody = decodedText.trim();
     }
@@ -191,12 +215,24 @@ export function parseEml(rawText: string): ParsedEmail {
 
   walkPart(headers, rootBody, 0);
 
+  let htmlBody = '';
+  if (rawHtmlBody) {
+    let rewritten = rawHtmlBody;
+    for (const [key, dataUri] of inlineAssets.entries()) {
+      if (key) {
+        rewritten = rewritten.replaceAll(key, dataUri);
+      }
+    }
+    htmlBody = DOMPurify.sanitize(rewritten, { WHOLE_DOCUMENT: false });
+  }
+
   return {
     subject: headers.get('subject') || '(No subject)',
     from: headers.get('from') || '',
     to: headers.get('to') || '',
     cc: headers.get('cc') || '',
     date: headers.get('date') || '',
+    snapshotUrl: headers.get('snapshot-content-location') || undefined,
     textBody,
     htmlBody,
     attachments,

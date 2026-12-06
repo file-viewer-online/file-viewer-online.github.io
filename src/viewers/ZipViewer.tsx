@@ -1,103 +1,13 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Archive, Download, ExternalLink, Search, X } from 'lucide-react';
-import type JSZip from 'jszip';
+import { Archive, BookOpen, Download, ExternalLink, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FormatBadge } from '../components/FormatBadge';
-import type { FileKind, ViewerProps } from '../types';
+import type { ViewerProps } from '../types';
+import { loadArchive, type ArchiveEntryMeta, type LoadedArchive } from '../utils/archiveParser';
 import { downloadBlob } from '../utils/clipboard';
 import { getMimeType } from '../utils/fileDetect';
 import { validateFileBuffer, validateFilePreRead } from '../utils/fileGuard';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
-
-interface ZipEntryMeta {
-  path: string;
-  baseName: string;
-  size: number;
-  compressedSize: number;
-  inferredKind: FileKind;
-  canOpen: boolean;
-  openDisabledReason?: string;
-}
-
-function inferKindFromPath(path: string): FileKind {
-  const base = path.split('/').pop()?.toLowerCase() ?? '';
-  if (
-    base === 'dockerfile' ||
-    base.startsWith('dockerfile.') ||
-    base === 'makefile' ||
-    base.startsWith('.env')
-  ) {
-    return 'code';
-  }
-  const ext = base.includes('.') ? base.split('.').pop() ?? '' : '';
-  switch (ext) {
-    case 'csv':
-    case 'tsv':
-    case 'tab':
-      return 'csv';
-    case 'xlsx':
-    case 'xlsm':
-    case 'ods':
-      return 'xlsx';
-    case 'json':
-    case 'jsonl':
-    case 'ndjson':
-    case 'geojson':
-      return 'json';
-    case 'log':
-    case 'out':
-    case 'err':
-      return 'log';
-    case 'docx':
-    case 'odt':
-    case 'rtf':
-      return 'docx';
-    case 'doc':
-      return 'doc';
-    case 'pptx':
-      return 'pptx';
-    case 'pdf':
-      return 'pdf';
-    case 'md':
-    case 'markdown':
-    case 'mdx':
-      return 'markdown';
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'gif':
-    case 'webp':
-    case 'bmp':
-    case 'ico':
-    case 'avif':
-    case 'svg':
-      return 'image';
-    case 'mp3':
-    case 'wav':
-    case 'ogg':
-    case 'm4a':
-    case 'flac':
-    case 'aac':
-    case 'opus':
-      return 'audio';
-    case 'mp4':
-    case 'webm':
-    case 'mov':
-    case 'm4v':
-    case 'ogv':
-      return 'video';
-    case 'eml':
-    case 'ics':
-    case 'ical':
-    case 'vcf':
-    case 'vcard':
-      return 'record';
-    case 'zip':
-      return 'zip';
-    default:
-      return 'code';
-  }
-}
 
 export default function ZipViewer({
   tab,
@@ -105,61 +15,44 @@ export default function ZipViewer({
   searchInputRef,
   onOpenGeneratedFile,
 }: ViewerProps) {
-  const [entries, setEntries] = useState<ZipEntryMeta[]>([]);
+  const [entries, setEntries] = useState<ArchiveEntryMeta[]>([]);
+  const [archiveType, setArchiveType] = useState<LoadedArchive['archiveType']>('zip');
+  const [skillMdPath, setSkillMdPath] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [busyPath, setBusyPath] = useState<string | null>(null);
 
-  const zipRef = useRef<JSZip | null>(null);
+  const archiveRef = useRef<LoadedArchive | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    zipRef.current = null;
+    archiveRef.current = null;
+    setSkillMdPath(undefined);
 
-    import('jszip')
-      .then(({ default: JSZipCtor }) => JSZipCtor.loadAsync(tab.buffer))
-      .then((zip) => {
+    loadArchive(tab.name, tab.buffer)
+      .then((loaded) => {
         if (cancelled) return;
-        zipRef.current = zip;
-        const list: ZipEntryMeta[] = [];
-        zip.forEach((relPath, file) => {
-          if (file.dir || relPath.startsWith('__MACOSX/')) return;
-          const internal = file as unknown as {
-            _data?: { uncompressedSize?: number; compressedSize?: number };
-          };
-          const size = Math.max(0, internal._data?.uncompressedSize ?? 0);
-          const compressedSize = Math.max(0, internal._data?.compressedSize ?? 0);
-          const baseName = relPath.split('/').pop() || relPath;
-          const check = validateFilePreRead(baseName, size);
-          list.push({
-            path: relPath,
-            baseName,
-            size,
-            compressedSize,
-            inferredKind: inferKindFromPath(relPath),
-            canOpen: check.ok,
-            openDisabledReason: check.ok ? undefined : check.reason,
-          });
-        });
-        list.sort((a, b) => a.path.localeCompare(b.path));
-        setEntries(list);
+        archiveRef.current = loaded;
+        setArchiveType(loaded.archiveType);
+        setEntries(loaded.entries);
+        setSkillMdPath(loaded.skillMdPath);
         setLoading(false);
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Failed to read ZIP archive');
+        setError(err instanceof Error ? err.message : 'Failed to read archive');
         setLoading(false);
       });
 
     return () => {
       cancelled = true;
-      zipRef.current = null;
+      archiveRef.current = null;
     };
-  }, [tab.id, tab.buffer]);
+  }, [tab.id, tab.name, tab.buffer]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -179,23 +72,19 @@ export default function ZipViewer({
     overscan: 16,
   });
 
-  const openEntry = async (entry: ZipEntryMeta) => {
-    if (!onOpenGeneratedFile || !entry.canOpen) return;
+  const openEntryByPath = async (entry: ArchiveEntryMeta) => {
+    if (!onOpenGeneratedFile || !entry.canOpen || !archiveRef.current) return;
     const pre = validateFilePreRead(entry.baseName, entry.size);
-    if (!pre.ok) {
+    if (pre.status === 'block') {
       onNotify(pre.reason, 'warn');
       return;
     }
 
     setBusyPath(entry.path);
     try {
-      const zip =
-        zipRef.current ?? (await (await import('jszip')).default.loadAsync(tab.buffer));
-      const file = zip.file(entry.path);
-      if (!file) throw new Error('File not found in archive');
-      const buf = await file.async('arraybuffer');
+      const buf = await archiveRef.current.extractEntry(entry.path);
       const guard = validateFileBuffer(entry.baseName, buf);
-      if (!guard.ok) {
+      if (guard.status === 'block') {
         onNotify(`Blocked ${entry.baseName}: ${guard.reason}`, 'warn');
         return;
       }
@@ -207,14 +96,11 @@ export default function ZipViewer({
     }
   };
 
-  const downloadEntry = async (entry: ZipEntryMeta) => {
+  const downloadEntry = async (entry: ArchiveEntryMeta) => {
+    if (!archiveRef.current) return;
     setBusyPath(entry.path);
     try {
-      const zip =
-        zipRef.current ?? (await (await import('jszip')).default.loadAsync(tab.buffer));
-      const file = zip.file(entry.path);
-      if (!file) throw new Error('File not found in archive');
-      const buf = await file.async('arraybuffer');
+      const buf = await archiveRef.current.extractEntry(entry.path);
       downloadBlob(buf, entry.baseName, getMimeType(entry.baseName, entry.inferredKind));
       onNotify(`Downloaded ${entry.baseName}`);
     } catch {
@@ -224,10 +110,30 @@ export default function ZipViewer({
     }
   };
 
+  const skillEntry = useMemo(
+    () => (skillMdPath ? entries.find((e) => e.path === skillMdPath) : undefined),
+    [entries, skillMdPath]
+  );
+
+  const archiveBadge = archiveType.toUpperCase();
+
   return (
     <div className="dv-zip-wrap">
       <div className="dv-toolbar">
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 200 }}>
+          {skillEntry && onOpenGeneratedFile && (
+            <button
+              type="button"
+              className="dv-btn dv-btn--primary"
+              disabled={busyPath === skillEntry.path}
+              onClick={() => void openEntryByPath(skillEntry)}
+              title={`Open ${skillEntry.path}`}
+            >
+              <BookOpen size={13} />
+              <span>Read SKILL.md</span>
+            </button>
+          )}
+
           <div className="dv-search-box">
             <span className="dv-search-icon" aria-hidden="true">
               <Search size={13} />
@@ -268,8 +174,8 @@ export default function ZipViewer({
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
-            {formatNumber(entries.length)} {entries.length === 1 ? 'file' : 'files'} ·{' '}
-            {formatBytes(totalSize || tab.size)} uncompressed
+            {archiveBadge} · {formatNumber(entries.length)}{' '}
+            {entries.length === 1 ? 'file' : 'files'} · {formatBytes(totalSize || tab.size)}
           </span>
         </div>
       </div>
@@ -283,12 +189,12 @@ export default function ZipViewer({
       {loading ? (
         <div className="dv-state-box">
           <div className="dv-spinner" />
-          <span>Reading ZIP archive…</span>
+          <span>Reading {archiveBadge} archive…</span>
         </div>
       ) : entries.length === 0 && !error ? (
         <div className="dv-state-box">
           <Archive size={24} />
-          <p>This ZIP archive contains no files.</p>
+          <p>This archive contains no files.</p>
         </div>
       ) : filtered.length === 0 ? (
         <div className="dv-state-box">
@@ -330,7 +236,7 @@ export default function ZipViewer({
                         type="button"
                         className="dv-btn"
                         disabled={isBusy || !entry.canOpen}
-                        onClick={() => void openEntry(entry)}
+                        onClick={() => void openEntryByPath(entry)}
                         title={
                           entry.canOpen
                             ? `Open ${entry.baseName} in a new tab`

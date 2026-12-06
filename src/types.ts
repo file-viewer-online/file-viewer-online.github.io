@@ -7,7 +7,16 @@ export type FileKind =
   | 'doc'
   | 'pptx'
   | 'pdf'
+  | 'epub'
   | 'markdown'
+  | 'notebook'
+  | 'xmind'
+  | 'subtitle'
+  | 'har'
+  | 'sqlite'
+  | 'font'
+  | 'model3d'
+  | 'psd'
   | 'image'
   | 'audio'
   | 'video'
@@ -32,11 +41,28 @@ export interface OpenFileTab {
   name: string;
   size: number;
   buffer: ArrayBuffer;
+  blob?: Blob;
   kind: FileKind;
   detectedKind: FileKind;
   encoding: EncodingChoice;
   detectedEncoding: string;
   addedAt: number;
+}
+
+export function getTabBlob(tab: OpenFileTab, mimeType: string): Blob {
+  if (tab.blob) {
+    return mimeType && tab.blob.type !== mimeType
+      ? tab.blob.slice(0, tab.blob.size, mimeType)
+      : tab.blob;
+  }
+  return new Blob([tab.buffer], { type: mimeType });
+}
+
+export async function getTabArrayBuffer(tab: OpenFileTab): Promise<ArrayBuffer> {
+  if (tab.buffer.byteLength > 0 || !tab.blob) {
+    return tab.buffer;
+  }
+  return tab.blob.arrayBuffer();
 }
 
 export interface TocHeading {

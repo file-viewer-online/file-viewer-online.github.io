@@ -10,17 +10,22 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ViewerProps } from '../types';
+import { getTabArrayBuffer, getTabBlob } from '../types';
 import { copyToClipboard, downloadBlob } from '../utils/clipboard';
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes } from '../utils/formatBytes';
+import { decodeRawOrTiffToBlob, isRawOrTiffImage } from '../utils/rawImageDecoder';
 
 type BgMode = 'checker' | 'light' | 'dark';
 
 export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps) {
   const isSvg = /\.svg$/i.test(tab.name);
+  const isRawOrTiff = isRawOrTiffImage(tab.name);
   const mime = useMemo(() => getMimeType(tab.name, 'image'), [tab.name]);
 
   const [blobUrl, setBlobUrl] = useState<string>('');
+  const [rawNote, setRawNote] = useState<string | null>(null);
+  const [decodingRaw, setDecodingRaw] = useState(isRawOrTiff);
   const [zoomMode, setZoomMode] = useState<'fit' | 'custom'>('fit');
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -29,27 +34,54 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const imgRef = useRef<HTMLImageElement>(null);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
 
   useEffect(() => {
-    const blob = new Blob([tab.buffer], { type: mime });
-    const url = URL.createObjectURL(blob);
-    setBlobUrl(url);
+    let cancelled = false;
+    let urlToRevoke = '';
+
     setZoomMode('fit');
     setScale(1);
     setRotation(0);
     setFlipH(false);
     setPan({ x: 0, y: 0 });
     setNaturalSize(null);
-    setLoadError(false);
+    setLoadError(null);
+    setRawNote(null);
+
+    if (isRawOrTiff) {
+      setDecodingRaw(true);
+      setBlobUrl('');
+      getTabArrayBuffer(tab)
+        .then((buf) => decodeRawOrTiffToBlob(buf, tab.name))
+        .then((res) => {
+          if (cancelled) return;
+          urlToRevoke = URL.createObjectURL(res.blob);
+          setBlobUrl(urlToRevoke);
+          setRawNote(res.note);
+          setDecodingRaw(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setLoadError(err instanceof Error ? err.message : `Unable to decode ${tab.name}`);
+          setDecodingRaw(false);
+        });
+    } else {
+      setDecodingRaw(false);
+      const blob = getTabBlob(tab, mime);
+      urlToRevoke = URL.createObjectURL(blob);
+      setBlobUrl(urlToRevoke);
+    }
 
     return () => {
-      URL.revokeObjectURL(url);
+      cancelled = true;
+      if (urlToRevoke) URL.revokeObjectURL(urlToRevoke);
     };
-  }, [tab.id, tab.buffer, mime]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab.id, tab.name, tab.buffer, tab.blob, mime, isRawOrTiff]);
 
   const zoomBy = (factor: number) => {
     setZoomMode('custom');
@@ -72,7 +104,8 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
 
   const handleCopy = async () => {
     if (isSvg) {
-      const text = new TextDecoder('utf-8', { fatal: false }).decode(tab.buffer);
+      const buf = await getTabArrayBuffer(tab);
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
       const ok = await copyToClipboard(text);
       onNotify(ok ? 'Copied SVG markup' : 'Failed to copy SVG', ok ? 'info' : 'warn');
       return;
@@ -103,7 +136,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
   };
 
   const handleDownload = () => {
-    downloadBlob(tab.buffer, tab.name, mime);
+    downloadBlob(getTabBlob(tab, mime), tab.name, mime);
     onNotify(`Downloaded ${tab.name}`);
   };
 
@@ -242,9 +275,20 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
         </div>
       </div>
 
-      {loadError ? (
+      {rawNote && (
+        <div className="dv-banner-warn" style={{ background: 'var(--bg-chrome)', color: 'var(--text-secondary)' }}>
+          <span>{rawNote}</span>
+        </div>
+      )}
+
+      {decodingRaw ? (
         <div className="dv-state-box">
-          <p>Unable to decode image preview for {tab.name}.</p>
+          <div className="dv-spinner" />
+          <span>Decoding RAW / TIFF preview…</span>
+        </div>
+      ) : loadError ? (
+        <div className="dv-state-box">
+          <p style={{ maxWidth: 460 }}>{loadError}</p>
           <button type="button" className="dv-btn dv-btn--primary" onClick={handleDownload}>
             Download file
           </button>
@@ -292,7 +336,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
                   setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
                 }
               }}
-              onError={() => setLoadError(true)}
+              onError={() => setLoadError(`Unable to display ${tab.name} in this browser.`)}
             />
           )}
         </div>

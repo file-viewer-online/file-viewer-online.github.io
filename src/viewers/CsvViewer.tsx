@@ -29,6 +29,32 @@ import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
 import { parseXlsxWorkbook, type XlsxSheetRaw } from '../utils/xlsxParser';
 
+async function parseWorkbook(buffer: ArrayBuffer, name: string): Promise<XlsxSheetRaw[]> {
+  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 16));
+  const magic4 = String.fromCharCode(
+    bytes[0] ?? 0,
+    bytes[1] ?? 0,
+    bytes[2] ?? 0,
+    bytes[3] ?? 0
+  );
+  const lower = name.toLowerCase();
+
+  if (lower.endsWith('.parquet') || magic4 === 'PAR1') {
+    const { parseParquetWorkbook } = await import('../utils/parquetParser');
+    return parseParquetWorkbook(buffer, name);
+  }
+
+  if (
+    lower.endsWith('.xls') ||
+    (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0)
+  ) {
+    const { parseXlsWorkbook } = await import('../utils/xlsParser');
+    return parseXlsWorkbook(buffer);
+  }
+
+  return parseXlsxWorkbook(buffer);
+}
+
 type SortDirection = 'asc' | 'desc' | null;
 
 interface SortState {
@@ -107,7 +133,7 @@ export default function CsvViewer({
     setActiveSheetIdx(0);
     setBannerCollapsed(false);
 
-    parseXlsxWorkbook(tab.buffer)
+    parseWorkbook(tab.buffer, tab.name)
       .then((loaded) => {
         if (cancelled) return;
         setSheets(loaded);
@@ -122,7 +148,7 @@ export default function CsvViewer({
     return () => {
       cancelled = true;
     };
-  }, [tab.id, tab.buffer, isXlsx]);
+  }, [tab.id, tab.name, tab.buffer, isXlsx]);
 
   // Reset edits when switching files
   useEffect(() => {

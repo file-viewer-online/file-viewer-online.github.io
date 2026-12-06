@@ -200,6 +200,31 @@
   color: var(--fmt-doc-fg);
 }
 
+.dv-badge--epub,
+.dv-badge--xmind {
+  background: var(--fmt-csv-bg);
+  color: var(--fmt-csv-fg);
+}
+
+.dv-badge--notebook,
+.dv-badge--har {
+  background: var(--fmt-json-bg);
+  color: var(--fmt-json-fg);
+}
+
+.dv-badge--subtitle,
+.dv-badge--sqlite {
+  background: var(--fmt-log-bg);
+  color: var(--fmt-log-fg);
+}
+
+.dv-badge--font,
+.dv-badge--model3d,
+.dv-badge--psd {
+  background: var(--fmt-ppt-bg);
+  color: var(--fmt-ppt-fg);
+}
+
 /* Shared Buttons & Inputs */
 .dv-btn {
   display: inline-flex;

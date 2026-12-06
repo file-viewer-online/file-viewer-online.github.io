@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AlertTriangle, X } from 'lucide-react';
 import { CommandPalette } from './components/CommandPalette';
 import { DropOverlay } from './components/DropOverlay';
 import { LandingView } from './components/LandingView';
@@ -24,6 +25,7 @@ import type {
 } from './types';
 import { detectFileKind, sniffTextKind } from './utils/fileDetect';
 import {
+  isZeroCopyStreamingExt,
   MAX_BATCH_FILES,
   validateFileBuffer,
   validateFileHeader,
@@ -49,6 +51,15 @@ const ImageViewer = lazy(() => import('./viewers/ImageViewer'));
 const MediaViewer = lazy(() => import('./viewers/MediaViewer'));
 const PptxViewer = lazy(() => import('./viewers/PptxViewer'));
 const RecordViewer = lazy(() => import('./viewers/RecordViewer'));
+const NotebookViewer = lazy(() => import('./viewers/NotebookViewer'));
+const XmindViewer = lazy(() => import('./viewers/XmindViewer'));
+const SubtitleViewer = lazy(() => import('./viewers/SubtitleViewer'));
+const Model3DViewer = lazy(() => import('./viewers/Model3DViewer'));
+const EpubViewer = lazy(() => import('./viewers/EpubViewer'));
+const FontViewer = lazy(() => import('./viewers/FontViewer'));
+const HarViewer = lazy(() => import('./viewers/HarViewer'));
+const SqliteViewer = lazy(() => import('./viewers/SqliteViewer'));
+const PsdViewer = lazy(() => import('./viewers/PsdViewer'));
 
 const THEME_STORAGE_KEY = 'fvo-theme';
 const HEADER_SNIFF_BYTES = 65536;
@@ -97,6 +108,24 @@ function extForKind(kind: FileKind): string {
       return 'xlsx';
     case 'json':
       return 'json';
+    case 'har':
+      return 'har';
+    case 'notebook':
+      return 'ipynb';
+    case 'xmind':
+      return 'xmind';
+    case 'epub':
+      return 'epub';
+    case 'subtitle':
+      return 'srt';
+    case 'sqlite':
+      return 'sqlite';
+    case 'font':
+      return 'ttf';
+    case 'model3d':
+      return 'stl';
+    case 'psd':
+      return 'psd';
     case 'markdown':
       return 'md';
     case 'docx':
@@ -125,6 +154,11 @@ interface ToastState {
   tone: ToastTone;
 }
 
+interface PendingLargeFile {
+  file: File;
+  reason: string;
+}
+
 export default function App() {
   const [tabs, setTabs] = useState<OpenFileTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -135,6 +169,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'commands' | 'url'>('commands');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [pendingLargeFiles, setPendingLargeFiles] = useState<PendingLargeFile[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -190,10 +225,32 @@ export default function App() {
     []
   );
 
+  const openBlobAsTab = useCallback(
+    (name: string, blob: Blob, headBuffer: ArrayBuffer) => {
+      const { kind, detectedEncoding } = detectFileKind(name, headBuffer);
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const newTab: OpenFileTab = {
+        id,
+        name,
+        size: blob.size,
+        buffer: new ArrayBuffer(0),
+        blob,
+        kind,
+        detectedKind: kind,
+        encoding: 'auto',
+        detectedEncoding,
+        addedAt: Date.now(),
+      };
+      setTabs((prev) => [...prev, newTab]);
+      setActiveTabId(id);
+    },
+    []
+  );
+
   const openValidatedBuffer = useCallback(
     (name: string, buffer: ArrayBuffer) => {
       const check = validateFileBuffer(name, buffer);
-      if (!check.ok) {
+      if (check.status === 'block') {
         notify(`Skipped ${name}: ${check.reason}`, 'warn');
         return;
       }
@@ -203,7 +260,7 @@ export default function App() {
   );
 
   const openFiles = useCallback(
-    async (fileList: FileList | File[], skippedDirs = 0) => {
+    async (fileList: FileList | File[], skippedDirs = 0, allowWarn = false) => {
       const allFiles = Array.from(fileList);
       if (allFiles.length === 0) {
         if (skippedDirs > 0) {
@@ -215,25 +272,34 @@ export default function App() {
       const capped = allFiles.slice(0, MAX_BATCH_FILES);
       const truncatedCount = Math.max(0, allFiles.length - capped.length);
       const skipped: Array<{ name: string; reason: string }> = [];
+      const warningsToConfirm: PendingLargeFile[] = [];
 
       for (let i = 0; i < capped.length; i += 1) {
         const file = capped[i];
         const preCheck = validateFilePreRead(file.name, file.size);
-        if (!preCheck.ok) {
+        if (preCheck.status === 'block') {
           skipped.push({ name: file.name, reason: preCheck.reason });
+          continue;
+        }
+        if (preCheck.status === 'warn' && !allowWarn) {
+          warningsToConfirm.push({ file, reason: preCheck.reason });
           continue;
         }
 
         try {
           const headBuf = await file.slice(0, HEADER_SNIFF_BYTES).arrayBuffer();
           const headCheck = validateFileHeader(file.name, new Uint8Array(headBuf));
-          if (!headCheck.ok) {
+          if (headCheck.status === 'block') {
             skipped.push({ name: file.name, reason: headCheck.reason });
             continue;
           }
 
-          const buffer = await file.arrayBuffer();
-          openBufferAsTab(file.name, buffer, file.size);
+          if (isZeroCopyStreamingExt(file.name)) {
+            openBlobAsTab(file.name, file, headBuf);
+          } else {
+            const buffer = await file.arrayBuffer();
+            openBufferAsTab(file.name, buffer, file.size);
+          }
         } catch {
           skipped.push({
             name: file.name,
@@ -244,6 +310,10 @@ export default function App() {
         if (capped.length > 1 && i + 1 < capped.length) {
           await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         }
+      }
+
+      if (warningsToConfirm.length > 0) {
+        setPendingLargeFiles((prev) => [...prev, ...warningsToConfirm]);
       }
 
       if (skipped.length === 1 && skippedDirs === 0 && truncatedCount === 0) {
@@ -268,7 +338,7 @@ export default function App() {
         notify(msg.charAt(0).toUpperCase() + msg.slice(1) + '.', 'warn');
       }
     },
-    [openBufferAsTab, notify]
+    [openBlobAsTab, openBufferAsTab, notify]
   );
 
   const handleLoadSample = useCallback(
@@ -312,14 +382,14 @@ export default function App() {
         const lenHeader = Number(res.headers.get('content-length') ?? '0');
         if (Number.isFinite(lenHeader) && lenHeader > 0) {
           const pre = validateFilePreRead(pathName, lenHeader);
-          if (!pre.ok) {
+          if (pre.status === 'block') {
             notify(`Blocked ${pathName} (${formatBytes(lenHeader)}): ${pre.reason}`, 'warn');
             return;
           }
         }
         const buffer = await res.arrayBuffer();
         const check = validateFileBuffer(pathName, buffer);
-        if (!check.ok) {
+        if (check.status === 'block') {
           notify(`Skipped ${pathName}: ${check.reason}`, 'warn');
           return;
         }
@@ -332,7 +402,6 @@ export default function App() {
     [openBufferAsTab, notify]
   );
 
-  // Hydrate persisted tabs from IndexedDB + handle ?sample= / ?url= params
   useEffect(() => {
     let cancelled = false;
     const params = new URLSearchParams(window.location.search);
@@ -359,7 +428,6 @@ export default function App() {
     };
   }, [handleLoadSample, openFromUrl]);
 
-  // Persist open tabs to IndexedDB
   useEffect(() => {
     if (!hydratedRef.current) return;
     if (tabs.length === 0) {
@@ -369,7 +437,6 @@ export default function App() {
     }
   }, [tabs, activeTabId]);
 
-  // Chromium desktop PWA File Handling API
   useEffect(() => {
     if (!('launchQueue' in window) || !window.launchQueue) return;
     window.launchQueue.setConsumer(async ({ files }) => {
@@ -421,7 +488,7 @@ export default function App() {
     fileInputRef.current?.click();
   }, []);
 
-  // Global drag-and-drop (filtering folders and validating before reading)
+  // Global drag-and-drop
   useEffect(() => {
     const hasFiles = (e: DragEvent) =>
       Array.from(e.dataTransfer?.types ?? []).includes('Files');
@@ -612,8 +679,26 @@ export default function App() {
         return <PptxViewer key={tab.id} {...props} />;
       case 'pdf':
         return <PdfViewer key={tab.id} {...props} />;
+      case 'epub':
+        return <EpubViewer key={tab.id} {...props} />;
       case 'markdown':
         return <MarkdownViewer key={tab.id} {...props} />;
+      case 'notebook':
+        return <NotebookViewer key={tab.id} {...props} />;
+      case 'xmind':
+        return <XmindViewer key={tab.id} {...props} />;
+      case 'subtitle':
+        return <SubtitleViewer key={tab.id} {...props} />;
+      case 'har':
+        return <HarViewer key={tab.id} {...props} />;
+      case 'sqlite':
+        return <SqliteViewer key={tab.id} {...props} />;
+      case 'font':
+        return <FontViewer key={tab.id} {...props} />;
+      case 'model3d':
+        return <Model3DViewer key={tab.id} {...props} />;
+      case 'psd':
+        return <PsdViewer key={tab.id} {...props} />;
       case 'image':
         return <ImageViewer key={tab.id} {...props} />;
       case 'audio':
@@ -686,6 +771,70 @@ export default function App() {
 
       {isDragging && <DropOverlay />}
       <Toast message={toast?.message ?? null} tone={toast?.tone} />
+
+      {pendingLargeFiles.length > 0 && (
+        <div
+          className="dv-cmdk-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Large file confirmation"
+          onClick={() => setPendingLargeFiles([])}
+        >
+          <div className="dv-cmdk-card" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="dv-cmdk-input-row"
+              style={{ justifyContent: 'space-between', color: 'var(--text-primary)' }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <AlertTriangle size={15} style={{ color: '#d97706' }} />
+                <strong style={{ fontSize: 13.5 }}>
+                  Large file confirmation ({pendingLargeFiles.length})
+                </strong>
+              </span>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon dv-btn--ghost"
+                aria-label="Cancel"
+                onClick={() => setPendingLargeFiles([])}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                {pendingLargeFiles.slice(0, 4).map((p, idx) => (
+                  <div key={idx} style={{ marginBottom: 4 }}>
+                    <strong>{p.file.name}</strong> ({formatBytes(p.file.size)}) — {p.reason}
+                  </div>
+                ))}
+                {pendingLargeFiles.length > 4 && (
+                  <div>+ {pendingLargeFiles.length - 4} more large file(s)</div>
+                )}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="dv-btn"
+                  onClick={() => setPendingLargeFiles([])}
+                >
+                  Skip
+                </button>
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--primary"
+                  onClick={() => {
+                    const batch = pendingLargeFiles.map((p) => p.file);
+                    setPendingLargeFiles([]);
+                    void openFiles(batch, 0, true);
+                  }}
+                >
+                  Open anyway
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CommandPalette
         open={paletteOpen}

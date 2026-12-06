@@ -2,19 +2,51 @@ import type { FileKind } from '../types';
 import { decodeBuffer, detectEncodingLabel } from './encoding';
 
 const EXT_MAP: Record<string, FileKind> = {
-  // Spreadsheets & Tables
+  // Spreadsheets & Columnar Tables
   csv: 'csv',
   tsv: 'csv',
   tab: 'csv',
   xlsx: 'xlsx',
   xlsm: 'xlsx',
+  xls: 'xlsx',
   ods: 'xlsx',
+  parquet: 'xlsx',
 
-  // JSON & Structured Data
+  // JSON & Structured Logs / DevTools
   json: 'json',
   jsonl: 'json',
   ndjson: 'json',
   geojson: 'json',
+  har: 'har',
+
+  // Notebooks & Mind Maps & E-Books
+  ipynb: 'notebook',
+  xmind: 'xmind',
+  epub: 'epub',
+
+  // Subtitles
+  srt: 'subtitle',
+  vtt: 'subtitle',
+
+  // Databases
+  sqlite: 'sqlite',
+  sqlite3: 'sqlite',
+  db: 'sqlite',
+
+  // Fonts
+  ttf: 'font',
+  otf: 'font',
+  woff: 'font',
+  woff2: 'font',
+
+  // 3D Models
+  '3mf': 'model3d',
+  stl: 'model3d',
+  obj: 'model3d',
+  glb: 'model3d',
+  gltf: 'model3d',
+  ply: 'model3d',
+  fbx: 'model3d',
 
   // Logs
   log: 'log',
@@ -31,8 +63,11 @@ const EXT_MAP: Record<string, FileKind> = {
   md: 'markdown',
   markdown: 'markdown',
   mdx: 'markdown',
+  qmd: 'markdown',
+  rmd: 'markdown',
 
-  // Images
+  // Images, PSD & Camera RAW
+  psd: 'psd',
   png: 'image',
   jpg: 'image',
   jpeg: 'image',
@@ -42,6 +77,19 @@ const EXT_MAP: Record<string, FileKind> = {
   ico: 'image',
   avif: 'image',
   svg: 'image',
+  tif: 'image',
+  tiff: 'image',
+  raw: 'image',
+  dng: 'image',
+  cr2: 'image',
+  cr3: 'image',
+  nef: 'image',
+  arw: 'image',
+  orf: 'image',
+  raf: 'image',
+  rw2: 'image',
+  pef: 'image',
+  srw: 'image',
 
   // Audio
   mp3: 'audio',
@@ -59,24 +107,38 @@ const EXT_MAP: Record<string, FileKind> = {
   m4v: 'video',
   ogv: 'video',
 
-  // Email, Calendar, Contacts
+  // Email, Calendar, Contacts, Web Archives
   eml: 'record',
+  mhtml: 'record',
+  mht: 'record',
   ics: 'record',
   ical: 'record',
   vcf: 'record',
   vcard: 'record',
 
-  // Archives
+  // Archives & Skills
   zip: 'zip',
+  skill: 'zip',
+  tar: 'zip',
+  tgz: 'zip',
+  gz: 'zip',
 
-  // Code, Config, Subtitles & Plain Text
+  // Code, Config, Subtitles, Certificates & Plain Text
   txt: 'code',
   text: 'code',
   nfo: 'code',
-  srt: 'code',
-  vtt: 'code',
   ass: 'code',
   ssa: 'code',
+  lrc: 'code',
+  m3u: 'code',
+  m3u8: 'code',
+  reg: 'code',
+  lock: 'code',
+  drawio: 'code',
+  pem: 'code',
+  crt: 'code',
+  cer: 'code',
+  pub: 'code',
   xml: 'code',
   xsd: 'code',
   xsl: 'code',
@@ -106,10 +168,12 @@ const EXT_MAP: Record<string, FileKind> = {
   tsx: 'code',
   vue: 'code',
   svelte: 'code',
+  astro: 'code',
   php: 'code',
   rb: 'code',
   py: 'code',
   pyi: 'code',
+  pyw: 'code',
   go: 'code',
   rs: 'code',
   java: 'code',
@@ -117,13 +181,6 @@ const EXT_MAP: Record<string, FileKind> = {
   kts: 'code',
   swift: 'code',
   scala: 'code',
-  c: 'code',
-  h: 'code',
-  cpp: 'code',
-  cc: 'code',
-  cxx: 'code',
-  hpp: 'code',
-  cs: 'code',
   dart: 'code',
   lua: 'code',
   r: 'code',
@@ -131,6 +188,15 @@ const EXT_MAP: Record<string, FileKind> = {
   ex: 'code',
   exs: 'code',
   hs: 'code',
+  sol: 'code',
+  zig: 'code',
+  c: 'code',
+  h: 'code',
+  cpp: 'code',
+  cc: 'code',
+  cxx: 'code',
+  hpp: 'code',
+  cs: 'code',
   sh: 'code',
   bash: 'code',
   zsh: 'code',
@@ -205,7 +271,9 @@ function asciiAt(bytes: Uint8Array, offset: number, len: number): string {
   return out;
 }
 
-function sniffZipOfficeKind(bytes: Uint8Array): 'docx' | 'xlsx' | 'pptx' | 'zip' {
+function sniffZipOfficeKind(
+  bytes: Uint8Array
+): 'docx' | 'xlsx' | 'pptx' | 'epub' | 'xmind' | 'model3d' | 'zip' {
   const slice = bytes.subarray(0, Math.min(bytes.length, 65536));
   const ascii = new TextDecoder('latin1').decode(slice);
   if (ascii.includes('word/document.xml') || ascii.includes('word/')) {
@@ -222,6 +290,15 @@ function sniffZipOfficeKind(bytes: Uint8Array): 'docx' | 'xlsx' | 'pptx' | 'zip'
   }
   if (ascii.includes('opendocument.text')) {
     return 'docx';
+  }
+  if (ascii.includes('application/epub+zip') || ascii.includes('META-INF/container.xml')) {
+    return 'epub';
+  }
+  if (ascii.includes('3dmodel.model') || ascii.includes('3D/')) {
+    return 'model3d';
+  }
+  if (ascii.includes('content.json') && ascii.includes('metadata.json')) {
+    return 'xmind';
   }
   return 'zip';
 }
@@ -241,29 +318,42 @@ export function sniffTextKind(text: string): FileKind {
     return 'docx';
   }
 
+  // Subtitles (WebVTT / SubRip)
+  if (/^WEBVTT(?:\s|$)/m.test(trimmedHead) || /^\d+\r?\n\d{2}:\d{2}:\d{2},\d{3}\s+-->\s+\d{2}:\d{2}:\d{2},\d{3}/m.test(trimmedHead)) {
+    return 'subtitle';
+  }
+
   // Calendar / vCard
   if (/^BEGIN:VCALENDAR\b/im.test(trimmedHead) || /^BEGIN:VCARD\b/im.test(trimmedHead)) {
     return 'record';
   }
 
-  // RFC 5322 Email (.eml)
+  // RFC 5322 Email / MHTML
   if (
     /^(?:From|Return-Path|Delivered-To|MIME-Version|Message-ID):/m.test(trimmedHead) &&
-    /^(?:Subject|Date):/m.test(trimmedHead) &&
-    /^To:/m.test(trimmedHead)
+    (/^(?:Subject|Date):/m.test(trimmedHead) || /^Content-Type:\s*multipart\/related/im.test(trimmedHead))
   ) {
     return 'record';
   }
 
-  // JSON check (capped at 2 MB so giant blobs don't stall)
-  if (text.length <= 2_000_000) {
+  // JSON / Jupyter Notebook / HAR check (capped at 4 MB)
+  if (text.length <= 4_000_000) {
     const trimmed = text.trim();
     if (
       (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
       (trimmed.startsWith('[') && trimmed.endsWith(']'))
     ) {
       try {
-        JSON.parse(trimmed);
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          if (Array.isArray(parsed.cells) && typeof parsed.nbformat === 'number') {
+            return 'notebook';
+          }
+          const logObj = parsed.log as Record<string, unknown> | undefined;
+          if (logObj && typeof logObj === 'object' && Array.isArray(logObj.entries)) {
+            return 'har';
+          }
+        }
         return 'json';
       } catch {
         // Check JSONL below
@@ -332,6 +422,7 @@ export function detectCodeLanguage(filename: string): string {
   switch (ext) {
     case 'yml':
     case 'yaml':
+    case 'lock':
       return 'yaml';
     case 'toml':
     case 'ini':
@@ -341,6 +432,7 @@ export function detectCodeLanguage(filename: string): string {
     case 'properties':
     case 'tf':
     case 'hcl':
+    case 'reg':
       return 'ini';
     case 'xml':
     case 'xsd':
@@ -354,6 +446,8 @@ export function detectCodeLanguage(filename: string): string {
     case 'svg':
     case 'vue':
     case 'svelte':
+    case 'astro':
+    case 'drawio':
       return 'xml';
     case 'css':
       return 'css';
@@ -373,10 +467,13 @@ export function detectCodeLanguage(filename: string): string {
       return 'typescript';
     case 'py':
     case 'pyi':
+    case 'pyw':
       return 'python';
     case 'go':
       return 'go';
     case 'rs':
+    case 'sol':
+    case 'zig':
       return 'rust';
     case 'java':
       return 'java';
@@ -450,10 +547,14 @@ export function detectCodeLanguage(filename: string): string {
     case 'jsonl':
     case 'ndjson':
     case 'geojson':
+    case 'ipynb':
+    case 'har':
       return 'json';
     case 'md':
     case 'markdown':
     case 'mdx':
+    case 'qmd':
+    case 'rmd':
       return 'markdown';
     default:
       return 'plaintext';
@@ -465,6 +566,13 @@ export function getMimeType(filename: string, kind: FileKind): string {
   switch (ext) {
     case 'pdf':
       return 'application/pdf';
+    case 'psd':
+      return 'image/vnd.adobe.photoshop';
+    case 'tif':
+    case 'tiff':
+      return 'image/tiff';
+    case 'epub':
+      return 'application/epub+zip';
     case 'png':
       return 'image/png';
     case 'jpg':
@@ -505,6 +613,22 @@ export function getMimeType(filename: string, kind: FileKind): string {
       return 'video/quicktime';
     case 'ogv':
       return 'video/ogg';
+    case 'ttf':
+      return 'font/ttf';
+    case 'otf':
+      return 'font/otf';
+    case 'woff':
+      return 'font/woff';
+    case 'woff2':
+      return 'font/woff2';
+    case 'glb':
+      return 'model/gltf-binary';
+    case 'gltf':
+      return 'model/gltf+json';
+    case '3mf':
+      return 'model/3mf';
+    case 'stl':
+      return 'model/stl';
     case 'html':
     case 'htm':
       return 'text/html;charset=utf-8';
@@ -513,7 +637,13 @@ export function getMimeType(filename: string, kind: FileKind): string {
     case 'json':
       return 'application/json;charset=utf-8';
     case 'zip':
+    case 'skill':
       return 'application/zip';
+    case 'gz':
+    case 'tgz':
+      return 'application/gzip';
+    case 'tar':
+      return 'application/x-tar';
     default:
       if (kind === 'pdf') return 'application/pdf';
       if (kind === 'image') return 'image/png';
@@ -532,10 +662,51 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
   const baseName = name.split('/').pop()?.toLowerCase() ?? '';
   const ext = baseName.includes('.') ? baseName.split('.').pop() ?? '' : '';
 
-  // PDF magic bytes (%PDF-)
+  if (baseName.endsWith('.tar.gz')) {
+    return { kind: 'zip', detectedEncoding: 'TAR.GZ Archive' };
+  }
+
+  // PDF magic bytes
   const pdfHead = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 1024)));
   if (pdfHead.includes('%PDF-')) {
     return { kind: 'pdf', detectedEncoding: 'PDF' };
+  }
+
+  // Parquet / SQLite magic bytes
+  if (asciiAt(head, 0, 4) === 'PAR1') {
+    return { kind: 'xlsx', detectedEncoding: 'Parquet' };
+  }
+  if (asciiAt(head, 0, 15) === 'SQLite format 3') {
+    return { kind: 'sqlite', detectedEncoding: 'SQLite 3' };
+  }
+
+  // GZIP / TAR archives
+  if (hasBytes(head, [0x1f, 0x8b])) {
+    return { kind: 'zip', detectedEncoding: baseName.endsWith('.tgz') ? 'TAR.GZ Archive' : 'GZIP Archive' };
+  }
+  if (asciiAt(head, 257, 5) === 'ustar') {
+    return { kind: 'zip', detectedEncoding: 'TAR Archive' };
+  }
+
+  // 3D binary magic bytes
+  if (asciiAt(head, 0, 4) === 'glTF' || asciiAt(head, 0, 18) === 'Kaydara FBX Binary') {
+    return { kind: 'model3d', detectedEncoding: '3D Binary' };
+  }
+
+  // PSD (8BPS)
+  if (asciiAt(head, 0, 4) === '8BPS') {
+    return { kind: 'psd', detectedEncoding: 'Photoshop PSD' };
+  }
+
+  // TIFF & Camera RAW magic bytes
+  if (
+    hasBytes(head, [0x49, 0x49, 0x2a, 0x00]) ||
+    hasBytes(head, [0x4d, 0x4d, 0x00, 0x2a]) ||
+    hasBytes(head, [0x49, 0x49, 0x52, 0x4f]) ||
+    hasBytes(head, [0x49, 0x49, 0x55, 0x00]) ||
+    asciiAt(head, 0, 15) === 'FUJIFILMCCD-RAW'
+  ) {
+    return { kind: 'image', detectedEncoding: ext ? ext.toUpperCase() : 'RAW / TIFF' };
   }
 
   // Image magic bytes
@@ -575,12 +746,28 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: ext === 'ogv' ? 'video' : 'audio', detectedEncoding: 'Binary' };
   }
 
-  // OLE2 (.doc)
+  // Font magic bytes
+  if (
+    ext === 'ttf' ||
+    ext === 'otf' ||
+    ext === 'woff' ||
+    ext === 'woff2' ||
+    asciiAt(head, 0, 4) === 'wOFF' ||
+    asciiAt(head, 0, 4) === 'wOF2' ||
+    asciiAt(head, 0, 4) === 'OTTO'
+  ) {
+    return { kind: 'font', detectedEncoding: ext ? ext.toUpperCase() : 'Font' };
+  }
+
+  // OLE2 (.doc / .xls)
   if (hasBytes(head, [0xd0, 0xcf, 0x11, 0xe0])) {
+    if (ext === 'xls') {
+      return { kind: 'xlsx', detectedEncoding: 'Excel 97–2003 (.xls)' };
+    }
     return { kind: 'doc', detectedEncoding: 'Binary OLE2' };
   }
 
-  // ZIP / OOXML / ODF
+  // ZIP / OOXML / ODF / EPUB / XMind / 3MF / Skill
   if (
     hasBytes(head, [0x50, 0x4b, 0x03, 0x04]) ||
     hasBytes(head, [0x50, 0x4b, 0x05, 0x06])
@@ -590,7 +777,12 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
       return { kind: 'xlsx', detectedEncoding: 'ZIP Container' };
     }
     if (ext === 'pptx') return { kind: 'pptx', detectedEncoding: 'ZIP Container' };
+    if (ext === 'epub') return { kind: 'epub', detectedEncoding: 'EPUB Book' };
+    if (ext === 'xmind') return { kind: 'xmind', detectedEncoding: 'XMind Map' };
+    if (ext === '3mf') return { kind: 'model3d', detectedEncoding: '3MF Mesh' };
+    if (ext === 'skill') return { kind: 'zip', detectedEncoding: 'Skill Package' };
     if (ext === 'zip') return { kind: 'zip', detectedEncoding: 'ZIP Archive' };
+
     const zipKind = sniffZipOfficeKind(head);
     return {
       kind: zipKind,
@@ -619,6 +811,12 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
       mapped === 'xlsx' ||
       mapped === 'pptx' ||
       mapped === 'pdf' ||
+      mapped === 'epub' ||
+      mapped === 'xmind' ||
+      mapped === 'sqlite' ||
+      mapped === 'font' ||
+      mapped === 'model3d' ||
+      mapped === 'psd' ||
       mapped === 'zip' ||
       mapped === 'audio' ||
       mapped === 'video' ||
@@ -627,13 +825,23 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
       return {
         kind: mapped,
         detectedEncoding:
-          mapped === 'zip' ? 'ZIP Archive' : mapped === 'pdf' ? 'PDF' : 'Binary',
+          ext === 'parquet'
+            ? 'Parquet'
+            : ext === 'skill'
+            ? 'Skill Package'
+            : mapped === 'zip'
+            ? 'Archive'
+            : mapped === 'pdf'
+            ? 'PDF'
+            : mapped === 'psd'
+            ? 'Photoshop PSD'
+            : 'Binary',
       };
     }
     return { kind: mapped, detectedEncoding: detectEncodingLabel(buffer) };
   }
 
-  // Unknown extension: inspect only first 64 KB sample for fast sniffing
+  // Unknown extension: inspect only first 64 KB sample
   const sampleBuf = buffer.byteLength > 65536 ? buffer.slice(0, 65536) : buffer;
   const { text, encoding } = decodeBuffer(sampleBuf, 'auto');
   return {
@@ -647,20 +855,29 @@ export const FORMAT_META: Record<
   { label: string; shortLabel: string; description: string }
 > = {
   csv: { label: 'CSV / TSV Table', shortLabel: 'CSV', description: 'CSV, TSV and delimited tables' },
-  xlsx: { label: 'Spreadsheet (.xlsx/.ods)', shortLabel: 'XLSX', description: 'Excel and OpenDocument spreadsheets' },
+  xlsx: { label: 'Spreadsheet (.xlsx/.xls/.ods/.parquet)', shortLabel: 'SHEET', description: 'Excel, OpenDocument and Parquet tables' },
   json: { label: 'JSON / JSONL', shortLabel: 'JSON', description: 'JSON and newline-delimited JSON' },
   log: { label: 'Log File', shortLabel: 'LOG', description: 'Application and system logs' },
   docx: { label: 'Document (.docx/.odt/.rtf)', shortLabel: 'DOCX', description: 'Word, OpenDocument and RTF documents' },
   doc: { label: 'Word (.doc)', shortLabel: 'DOC', description: 'Legacy Word binary documents' },
   pptx: { label: 'PowerPoint (.pptx)', shortLabel: 'PPTX', description: 'PowerPoint presentations' },
   pdf: { label: 'PDF Document', shortLabel: 'PDF', description: 'Portable Document Format' },
+  epub: { label: 'EPUB E-Book', shortLabel: 'EPUB', description: 'EPUB digital books' },
   markdown: { label: 'Markdown', shortLabel: 'MD', description: 'Markdown documents with math' },
-  image: { label: 'Image / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, GIF, BMP, ICO, AVIF and SVG' },
+  notebook: { label: 'Jupyter Notebook (.ipynb)', shortLabel: 'IPYNB', description: 'Jupyter code, markdown and outputs' },
+  xmind: { label: 'XMind Map (.xmind)', shortLabel: 'XMIND', description: 'Interactive XMind mind maps & outlines' },
+  subtitle: { label: 'Subtitles (.srt/.vtt)', shortLabel: 'SUB', description: 'SRT and WebVTT subtitle tracks' },
+  har: { label: 'HTTP Archive (.har)', shortLabel: 'HAR', description: 'Browser network trace inspector' },
+  sqlite: { label: 'SQLite Database', shortLabel: 'SQLITE', description: 'Local SQLite browser & query runner' },
+  font: { label: 'Font Specimen', shortLabel: 'FONT', description: 'TTF, OTF, WOFF & WOFF2 font preview' },
+  model3d: { label: '3D Model (.3mf/.stl/.obj/.glb/.fbx)', shortLabel: '3D', description: 'Interactive Three.js 3D viewport' },
+  psd: { label: 'Photoshop (.psd)', shortLabel: 'PSD', description: 'Photoshop composite preview & layer tree' },
+  image: { label: 'Image / RAW / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, GIF, TIFF, Camera RAW and SVG' },
   audio: { label: 'Audio', shortLabel: 'AUD', description: 'MP3, WAV, OGG, M4A, FLAC and AAC' },
   video: { label: 'Video', shortLabel: 'VID', description: 'MP4, WebM, MOV and OGV' },
-  record: { label: 'Email / Calendar / Contact', shortLabel: 'MSG', description: 'EML, ICS and VCF structured records' },
+  record: { label: 'Email / Calendar / Contact / MHTML', shortLabel: 'MSG', description: 'EML, MHTML, ICS and VCF structured records' },
   code: { label: 'Code / Web / Text', shortLabel: 'CODE', description: 'HTML preview, source code, config and plain text' },
-  zip: { label: 'ZIP Archive', shortLabel: 'ZIP', description: 'Compressed ZIP archive (up to 50 MB)' },
+  zip: { label: 'Archive (.zip/.skill/.tar.gz/.gz)', shortLabel: 'ARC', description: 'ZIP, Skill, TAR, TAR.GZ & GZIP explorer' },
 };
 
 export const VALID_FILE_KINDS: ReadonlySet<string> = new Set(Object.keys(FORMAT_META));
@@ -670,6 +887,9 @@ export const SWITCHABLE_TEXT_KINDS: FileKind[] = [
   'json',
   'log',
   'markdown',
+  'notebook',
+  'subtitle',
+  'har',
   'record',
   'code',
 ];

@@ -5,6 +5,7 @@ export interface SampleSpec {
   name: string;
   kind: FileKind;
   subtitle: string;
+  featured?: boolean;
 }
 
 export const SAMPLE_SPECS: SampleSpec[] = [
@@ -16,6 +17,11 @@ export const SAMPLE_SPECS: SampleSpec[] = [
   { id: 'json', name: 'config.json', kind: 'json', subtitle: 'Nested config' },
   { id: 'md', name: 'guide.md', kind: 'markdown', subtitle: 'GFM & math' },
   { id: 'log', name: 'gateway.log', kind: 'log', subtitle: 'Levels & traces' },
+  { id: 'notebook', name: 'notebook.ipynb', kind: 'notebook', subtitle: 'Jupyter cells', featured: false },
+  { id: 'xmind', name: 'mindmap.xmind', kind: 'xmind', subtitle: 'Topic tree', featured: false },
+  { id: 'stl', name: 'cube.stl', kind: 'model3d', subtitle: '3D mesh', featured: false },
+  { id: 'srt', name: 'captions.srt', kind: 'subtitle', subtitle: 'Timecoded cues', featured: false },
+  { id: 'har', name: 'network.har', kind: 'har', subtitle: 'HTTP waterfall', featured: false },
 ];
 
 function buildCsvSample(): string {
@@ -718,6 +724,218 @@ async function buildXlsxArrayBuffer(): Promise<ArrayBuffer> {
   return zip.generateAsync({ type: 'arraybuffer' });
 }
 
+function buildNotebookSample(): string {
+  return JSON.stringify(
+    {
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: {
+        kernelspec: {
+          display_name: 'Python 3',
+          language: 'python',
+          name: 'python3',
+        },
+        language_info: { name: 'python', version: '3.12.0' },
+      },
+      cells: [
+        {
+          cell_type: 'markdown',
+          metadata: {},
+          source: [
+            '# Revenue Cohort Quick Check\n',
+            '\n',
+            'Interactive preview of local Jupyter notebook cells and execution outputs.\n',
+          ],
+        },
+        {
+          cell_type: 'code',
+          execution_count: 1,
+          metadata: {},
+          source: [
+            'import pandas as pd\n',
+            '\n',
+            'df = pd.DataFrame([\n',
+            '    {"region": "North America", "mrr": 142500},\n',
+            '    {"region": "Europe", "mrr": 98400},\n',
+            '    {"region": "Asia Pacific", "mrr": 79100},\n',
+            '])\n',
+            'print(f"Total MRR: ${df[\'mrr\'].sum():,}")\n',
+          ],
+          outputs: [
+            {
+              name: 'stdout',
+              output_type: 'stream',
+              text: ['Total MRR: $320,000\n'],
+            },
+          ],
+        },
+      ],
+    },
+    null,
+    2
+  );
+}
+
+async function buildXmindArrayBuffer(): Promise<ArrayBuffer> {
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+  zip.file(
+    'content.json',
+    JSON.stringify(
+      [
+        {
+          id: 'sheet-1',
+          class: 'sheet',
+          title: 'Product Launch',
+          rootTopic: {
+            id: 'root',
+            class: 'topic',
+            title: 'Q4 Release Plan',
+            notes: { plain: { content: 'Core release milestones across engineering, docs, and GTM.' } },
+            children: {
+              attached: [
+                {
+                  id: 't1',
+                  title: 'Engineering',
+                  labels: ['P0'],
+                  children: {
+                    attached: [
+                      { id: 't1a', title: 'Local streaming parser' },
+                      { id: 't1b', title: 'Offline PWA cache' },
+                    ],
+                  },
+                },
+                {
+                  id: 't2',
+                  title: 'Documentation',
+                  labels: ['Docs'],
+                  children: {
+                    attached: [
+                      { id: 't2a', title: 'Format compatibility matrix' },
+                      { id: 't2b', title: 'Keyboard shortcuts guide' },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+      null,
+      2
+    )
+  );
+  return zip.generateAsync({ type: 'arraybuffer' });
+}
+
+function buildStlAsciiSample(): string {
+  const f = (
+    nx: number,
+    ny: number,
+    nz: number,
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number]
+  ) =>
+    `  facet normal ${nx} ${ny} ${nz}\n    outer loop\n      vertex ${a.join(' ')}\n      vertex ${b.join(' ')}\n      vertex ${c.join(' ')}\n    endloop\n  endfacet`;
+  const p = [
+    [-0.5, -0.5, -0.5],
+    [0.5, -0.5, -0.5],
+    [0.5, 0.5, -0.5],
+    [-0.5, 0.5, -0.5],
+    [-0.5, -0.5, 0.5],
+    [0.5, -0.5, 0.5],
+    [0.5, 0.5, 0.5],
+    [-0.5, 0.5, 0.5],
+  ] as [number, number, number][];
+  const tris = [
+    f(0, 0, 1, p[4], p[5], p[6]),
+    f(0, 0, 1, p[4], p[6], p[7]),
+    f(0, 0, -1, p[0], p[2], p[1]),
+    f(0, 0, -1, p[0], p[3], p[2]),
+    f(0, 1, 0, p[3], p[7], p[6]),
+    f(0, 1, 0, p[3], p[6], p[2]),
+    f(0, -1, 0, p[0], p[1], p[5]),
+    f(0, -1, 0, p[0], p[5], p[4]),
+    f(1, 0, 0, p[1], p[2], p[6]),
+    f(1, 0, 0, p[1], p[6], p[5]),
+    f(-1, 0, 0, p[0], p[4], p[7]),
+    f(-1, 0, 0, p[0], p[7], p[3]),
+  ].join('\n');
+  return `solid unit_cube\n${tris}\nendsolid unit_cube\n`;
+}
+
+function buildSrtSample(): string {
+  return [
+    '1',
+    '00:00:00,400 --> 00:00:03,100',
+    'Welcome to File Viewer Online — zero uploads, instant local preview.',
+    '',
+    '2',
+    '00:00:03,400 --> 00:00:06,800',
+    'Every spreadsheet, subtitle track, and 3D model stays inside your browser tab.',
+    '',
+    '3',
+    '00:00:07,200 --> 00:00:10,500',
+    'Use Cmd/Ctrl+F to jump straight to any dialogue line or speaker.',
+    '',
+  ].join('\n');
+}
+
+function buildHarSample(): string {
+  return JSON.stringify(
+    {
+      log: {
+        version: '1.2',
+        creator: { name: 'File Viewer Online', version: '2.0' },
+        entries: [
+          {
+            startedDateTime: '2026-12-06T08:00:00.000Z',
+            time: 42,
+            request: { method: 'GET', url: 'https://example.com/app', httpVersion: 'HTTP/2', headers: [] },
+            response: {
+              status: 200,
+              statusText: 'OK',
+              httpVersion: 'HTTP/2',
+              headers: [{ name: 'content-type', value: 'text/html' }],
+              content: { size: 4210, mimeType: 'text/html' },
+            },
+            timings: { blocked: 4, dns: 8, connect: 10, send: 2, wait: 12, receive: 6 },
+          },
+          {
+            startedDateTime: '2026-12-06T08:00:00.050Z',
+            time: 68,
+            request: { method: 'GET', url: 'https://example.com/api/v1/projects?limit=25', httpVersion: 'HTTP/2', headers: [] },
+            response: {
+              status: 200,
+              statusText: 'OK',
+              httpVersion: 'HTTP/2',
+              headers: [{ name: 'content-type', value: 'application/json' }],
+              content: { size: 18420, mimeType: 'application/json' },
+            },
+            timings: { blocked: 2, dns: 0, connect: 0, send: 3, wait: 48, receive: 15 },
+          },
+          {
+            startedDateTime: '2026-12-06T08:00:00.125Z',
+            time: 18,
+            request: { method: 'POST', url: 'https://example.com/api/v1/events', httpVersion: 'HTTP/2', headers: [] },
+            response: {
+              status: 202,
+              statusText: 'Accepted',
+              httpVersion: 'HTTP/2',
+              headers: [{ name: 'content-type', value: 'application/json' }],
+              content: { size: 128, mimeType: 'application/json' },
+            },
+            timings: { blocked: 1, dns: 0, connect: 0, send: 2, wait: 13, receive: 2 },
+          },
+        ],
+      },
+    },
+    null,
+    2
+  );
+}
+
 export async function buildSampleFile(id: string): Promise<{ name: string; buffer: ArrayBuffer }> {
   const encoder = new TextEncoder();
   switch (id) {
@@ -751,6 +969,26 @@ export async function buildSampleFile(id: string): Promise<{ name: string; buffe
     case 'docx': {
       const buffer = await buildDocxArrayBuffer();
       return { name: 'report.docx', buffer };
+    }
+    case 'notebook': {
+      const bytes = encoder.encode(buildNotebookSample());
+      return { name: 'notebook.ipynb', buffer: bytes.buffer };
+    }
+    case 'xmind': {
+      const buffer = await buildXmindArrayBuffer();
+      return { name: 'mindmap.xmind', buffer };
+    }
+    case 'stl': {
+      const bytes = encoder.encode(buildStlAsciiSample());
+      return { name: 'cube.stl', buffer: bytes.buffer };
+    }
+    case 'srt': {
+      const bytes = encoder.encode(buildSrtSample());
+      return { name: 'captions.srt', buffer: bytes.buffer };
+    }
+    case 'har': {
+      const bytes = encoder.encode(buildHarSample());
+      return { name: 'network.har', buffer: bytes.buffer };
     }
     default: {
       const bytes = encoder.encode(buildMarkdownSample());

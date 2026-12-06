@@ -1,37 +1,41 @@
 import { Download, ExternalLink, Printer } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ViewerProps } from '../types';
+import { getTabBlob } from '../types';
 import { downloadBlob } from '../utils/clipboard';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 
-function estimatePdfPages(buffer: ArrayBuffer): number | null {
-  if (buffer.byteLength > 15 * 1024 * 1024) return null;
-  try {
-    const text = new TextDecoder('latin1').decode(new Uint8Array(buffer));
-    const matches = text.match(/\/Type\s*\/Page\b(?!s)/g);
-    if (matches && matches.length > 0) {
-      return matches.length;
-    }
-  } catch {
-    // Ignore scan failure
-  }
-  return null;
-}
-
 export default function PdfViewer({ tab, onNotify }: ViewerProps) {
   const [blobUrl, setBlobUrl] = useState<string>('');
+  const [pageCount, setPageCount] = useState<number | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
-    const blob = new Blob([tab.buffer], { type: 'application/pdf' });
+    let cancelled = false;
+    const blob = getTabBlob(tab, 'application/pdf');
     const url = URL.createObjectURL(blob);
     setBlobUrl(url);
+    setPageCount(null);
+
+    if (blob.size <= 15 * 1024 * 1024) {
+      blob
+        .arrayBuffer()
+        .then((buf) => {
+          if (cancelled) return;
+          const text = new TextDecoder('latin1').decode(new Uint8Array(buf));
+          const matches = text.match(/\/Type\s*\/Page\b(?!s)/g);
+          if (matches && matches.length > 0) {
+            setPageCount(matches.length);
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      cancelled = true;
       URL.revokeObjectURL(url);
     };
-  }, [tab.id, tab.buffer]);
-
-  const pageCount = useMemo(() => estimatePdfPages(tab.buffer), [tab.buffer]);
+  }, [tab.id, tab.buffer, tab.blob, tab.size]);
 
   const handlePrint = () => {
     try {
@@ -43,7 +47,7 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
   };
 
   const handleDownload = () => {
-    downloadBlob(tab.buffer, tab.name, 'application/pdf');
+    downloadBlob(getTabBlob(tab, 'application/pdf'), tab.name, 'application/pdf');
     onNotify(`Downloaded ${tab.name}`);
   };
 

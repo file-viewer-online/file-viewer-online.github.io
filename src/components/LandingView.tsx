@@ -21,7 +21,7 @@ export function LandingView({
         <div className="dv-intro">
           <h1 className="dv-hero-title">File Viewer Online</h1>
           <p className="dv-hero-tagline">
-            View spreadsheets, PDFs, Office docs, images, media, code &amp; ZIP files in your browser. Nothing is uploaded.
+            View spreadsheets, docs, ebooks, PSD/RAW images, 3D models, notebooks, media, code &amp; archives locally. Nothing is uploaded.
           </p>
         </div>
 
@@ -43,7 +43,7 @@ export function LandingView({
           </div>
           <p className="dv-dropzone-heading">Drop your file here</p>
           <p className="dv-dropzone-sub">
-            CSV, XLSX, ODS, PDF, DOCX, PPTX, Images, Audio, Video, JSON, MD, Code &amp; ZIP
+            CSV, XLS/XLSX, Parquet, PDF, DOCX, PPTX, EPUB, XMind, PSD, RAW, 3D, Notebooks, Media &amp; Archives
             <br />
             Parsed locally — executables and unsupported binaries are safely filtered out.
           </p>
@@ -52,7 +52,7 @@ export function LandingView({
 
         <div className="dv-samples-inline" aria-label="Sample files">
           <span>Try:</span>
-          {SAMPLE_SPECS.map((sample, idx) => (
+          {SAMPLE_SPECS.filter((s) => s.featured !== false).map((sample, idx) => (
             <Fragment key={sample.id}>
               {idx > 0 && <span aria-hidden="true">·</span>}
               <button
@@ -83,47 +83,47 @@ export function LandingView({
           <li>
             <strong>Pick, drop, or paste.</strong> Drop files anywhere, click{' '}
             <strong>Browse files</strong>, press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>V</kbd> for
-            clipboard content, or press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> for commands
-            and remote URLs.
+            clipboard content, or press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> for commands,
+            extra samples, and remote URLs.
           </li>
           <li>
-            <strong>Safe &amp; local in memory.</strong> Files are validated by header before reading
-            to block executables (<code>.exe</code>, <code>.dmg</code>, raw binaries) and enforce
-            safe size limits, then decoded locally on your device.
+            <strong>Safe &amp; local with adaptive guards.</strong> Files are checked by header
+            signature before decoding to block executables and adapt soft/hard size limits to your
+            device memory, streaming PDFs, images, RAW, PSD, media, and 3D models directly from{' '}
+            <code>Blob</code> storage.
           </li>
           <li>
-            <strong>Inspect, search, and export.</strong> Virtualized tables, logs, PDFs, slides,
-            and trees stay fast on large files, with inline cell editing, column statistics, and
-            clean exports.
+            <strong>Inspect, search, and export.</strong> Virtualized tables, SQLite tables, HAR
+            waterfalls, mind maps, notebooks, and trees stay fast on large files with clean exports.
           </li>
         </ol>
 
         <h2>Supported formats</h2>
         <ul>
           <li>
-            <strong>Spreadsheets (CSV, TSV, XLSX, XLSM, ODS).</strong> Multi-sheet workbooks,
-            sheet banner summaries, evaluated formulas, percentage/date/currency formatting,
-            clickable hyperlinks, inline cell editing with undo, and CSV/TSV/JSON export.
+            <strong>Spreadsheets, Databases &amp; Data (.csv, .tsv, .xls, .xlsx, .xlsm, .ods, .parquet, .sqlite, .db).</strong>{' '}
+            Multi-sheet workbooks, sheet banners, evaluated formulas, hyperlinks, inline cell editing,
+            columnar Parquet tables, and interactive SQLite table &amp; query inspection.
           </li>
           <li>
-            <strong>PDF, Word &amp; Slides (.pdf, .docx, .odt, .rtf, .doc, .pptx).</strong>{' '}
-            Native inline PDF viewing and printing, Reader &amp; Original Word layouts, and a
-            slide-by-slide PowerPoint deck reader with tables, embedded images, and speaker notes.
+            <strong>Docs, Ebooks, Mind Maps &amp; Notebooks (.pdf, .docx, .odt, .rtf, .doc, .pptx, .epub, .xmind, .ipynb).</strong>{' '}
+            Inline PDF viewer, Reader &amp; Original Word layouts, slide decks, chaptered EPUB reader,
+            collapsible XMind trees, and Jupyter notebooks with formatted outputs.
           </li>
           <li>
-            <strong>Images, Audio &amp; Video.</strong> PNG, JPG, WebP, GIF, BMP, ICO, AVIF, and
-            SVG with zoom, pan, rotate, checkerboard grid toggle, and HTML preview — plus MP3, WAV,
-            OGG, M4A, FLAC, MP4, WebM, and MOV playback with speed controls.
+            <strong>Design, Camera RAW, 3D Models &amp; Fonts (.psd, .raw, .dng, .cr2, .cr3, .nef, .arw, .tif, .3mf, .stl, .obj, .glb, .fbx, .ttf, .otf, .woff2).</strong>{' '}
+            PSD composite &amp; layer breakdown, embedded RAW/TIFF previews, interactive WebGL 3D orbit
+            viewer, and live font waterfall specimens.
           </li>
           <li>
-            <strong>JSON, LOG, Markdown &amp; Records (.eml, .ics, .vcf).</strong> Virtualized JSON
-            tree and table view, grouped log stack traces, GFM + KaTeX Markdown, and formatted
-            cards for emails, calendar invites, and contacts.
+            <strong>Images, Audio, Video &amp; Subtitles (.png, .jpg, .webp, .svg, .mp3, .mp4, .srt, .vtt).</strong>{' '}
+            Zoom/pan/rotate image canvas, media playback via zero-copy object URLs, and searchable
+            subtitle cue lists.
           </li>
           <li>
-            <strong>Code, Config &amp; ZIP Archives.</strong> Syntax highlighting for 40+
-            languages, live sandboxed HTML preview, and a virtualized ZIP browser (up to 50 MB)
-            that guards against opening executable entries.
+            <strong>JSON, LOG, Markdown, Records, Web &amp; Archives (.json, .log, .md, .eml, .ics, .vcf, .mhtml, .html, .har, .zip, .skill, .tar, .tar.gz, .gz, 40+ code languages).</strong>{' '}
+            Virtualized trees, HTTP HAR waterfalls, sandboxed HTML/MHTML previews, syntax
+            highlighting, and safe archive browsing.
           </li>
         </ul>
 
@@ -131,17 +131,18 @@ export function LandingView({
 
         <h3>Is my file uploaded anywhere?</h3>
         <p>
-          No. Every parser runs locally in your browser tab. Closing your tabs clears the local
-          IndexedDB workspace cache.
+          No. Every parser and WebAssembly engine (including SQLite) runs locally from bundled
+          assets in your browser tab. Closing your tabs clears the local IndexedDB workspace cache.
         </p>
 
         <h3>Which files are filtered out?</h3>
         <p>
-          Executables and installers (such as <code>.exe</code>, <code>.msi</code>,{' '}
-          <code>.dmg</code>, <code>.dll</code>, <code>.apk</code>), legacy binary containers,
-          non-ZIP compressed archives, folders, and oversized payloads (over 50 MB for{' '}
-          <code>.zip</code>, 40 MB for text/docs, 80 MB for PDF/images, or 150 MB for audio/video)
-          are skipped automatically before reading into memory.
+          Executables, installers, and unsupported binary packages (such as <code>.exe</code>,{' '}
+          <code>.msi</code>, <code>.dmg</code>, <code>.apk</code>, <code>.rar</code>,{' '}
+          <code>.7z</code>, and compiled binary objects) are blocked by magic-byte header checks before
+          reading. Size limits scale dynamically with your device memory: heavy payloads trigger an
+          explicit confirmation prompt before parsing, while hard caps prevent tab out-of-memory
+          crashes.
         </p>
 
         <h3>Does it work offline?</h3>

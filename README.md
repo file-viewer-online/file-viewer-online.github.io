@@ -1,18 +1,19 @@
 # File Viewer Online
 
-Pure client-side, zero-upload viewer for **CSV**, **Excel (.xlsx/.ods)**, **PDF**, **Word**, **PowerPoint (.pptx)**, **Images**, **Audio/Video**, **JSON**, **LOG**, **Markdown**, **Code**, and **ZIP** files, built for GitHub Pages (`https://file-viewer-online.github.io/`).
+Pure client-side, zero-upload viewer for **CSV/XLS/XLSX**, **Parquet**, **SQLite**, **PDF**, **Office**, **EPUB**, **XMind**, **Jupyter Notebooks**, **PSD**, **Camera RAW**, **3D Models**, **Fonts**, **Subtitles**, **HAR**, **Media**, **Code**, and **Archives**, built for GitHub Pages (`https://file-viewer-online.github.io/`).
 
 ## Supported Formats
 
-- **CSV / TSV / TAB & Spreadsheets (.xlsx / .xlsm / .ods)**: Multi-sheet workbooks, extracted sheet title banners, formula evaluation, percentage/date/currency number formatting, clickable hyperlinks, virtualized scrolling, sorting, double-click auto-fit columns, inline cell editing with undo, live column stats, row detail drawer, and CSV/TSV/JSON export.
-- **PDF & Office Docs (.pdf / .docx / .odt / .rtf / .doc / .pptx)**: Inline PDF viewer with page estimates and printing, switchable **Reader** (with outline) and **Original** page layout for `.docx`, `.odt`/`.rtf` support, and a `.pptx` slide viewer with tables, embedded images, and speaker notes.
-- **Images, Audio & Video**: Zoom, pan, rotate, flip, and grid/light/dark backdrop for `.png`, `.jpg`, `.webp`, `.gif`, `.bmp`, `.ico`, `.avif`, and `.svg`, plus playback speed (`0.5x–2x`) and looping for common audio and video formats.
-- **JSON / JSONL, LOG & Markdown**: Virtualized collapsible tree, instant **Table** mode for object arrays, grouped log stack traces with regex search and inline JSON drawers, GFM + KaTeX math Markdown, and Print/PDF export.
-- **Records, Code & Safe ZIP**: Formatted cards for `.eml`, `.ics`, and `.vcf`; syntax highlighting for 40+ languages; sandboxed HTML live preview; and a virtualized `.zip` archive browser (up to 50 MB) that filters out executable entries.
+- **CSV / TSV / Spreadsheets & Columnar Data (.csv / .tsv / .xls / .xlsx / .xlsm / .ods / .parquet)**: Multi-sheet workbooks (including BIFF8 `.xls`), extracted sheet title banners, formula evaluation, percentage/date/currency number formatting, clickable hyperlinks, columnar Parquet tables, virtualized scrolling, sorting, inline cell editing with undo, and CSV/TSV/JSON export.
+- **SQLite & HAR Waterfalls (.sqlite / .sqlite3 / .db / .har)**: Interactive local SQLite browser (powered by bundled WASM `sql.js`) with table inspection and custom `SELECT` queries, plus HTTP Archive (`.har`) timeline waterfall and request/response inspector.
+- **PDF, Office, Ebooks, Mind Maps & Notebooks (.pdf / .docx / .odt / .rtf / .doc / .pptx / .epub / .xmind / .ipynb)**: Inline PDF viewer, Reader & Original `.docx` layout, `.pptx` deck reader, chaptered `.epub` reader, collapsible `.xmind` mind-map trees, and `.ipynb` notebook cells with ANSI/stream/HTML/image outputs.
+- **Design, Camera RAW, 3D Models & Fonts (.psd / .raw / .dng / .cr2 / .cr3 / .nef / .arw / .orf / .raf / .rw2 / .tif / .3mf / .stl / .obj / .glb / .gltf / .ply / .fbx / .ttf / .otf / .woff2)**: Adobe `.psd` composite preview + layer breakdown, embedded camera RAW & TIFF decoder, interactive WebGL 3D orbit/wireframe inspector, and live font waterfall preview.
+- **Images, Audio, Video & Subtitles**: Zoom, pan, rotate, flip, and grid/light/dark backdrop for raster & `.svg` images, playback controls via zero-copy `Blob` URLs, and searchable `.srt`/`.vtt` subtitle timelines.
+- **JSON / JSONL, LOG, Markdown, Records, Code & Archives**: Virtualized JSON tree/table, grouped log traces, GFM + KaTeX Markdown, formatted `.eml`/`.ics`/`.vcf`/`.mhtml` viewers, syntax highlighting for 40+ languages (incl. Python, `.py`, `.ts`, `.rs`, etc.), sandboxed HTML preview, and safe `.zip`/`.skill` (with quick `Read SKILL.md` action)/`.tar`/`.tar.gz`/`.tgz`/`.gz` browsing.
 
-## Safety Filtering & Limits
+## Safety Filtering & Dynamic Limits
 
-Before loading a full file into memory, the viewer skips folders, executables/installers (`.exe`, `.msi`, `.dmg`, `.dll`, `.apk`, etc.), unsupported non-ZIP archives (`.rar`, `.7z`, `.tar.gz`), legacy `.xls`/`.ppt`, and disguised binary payloads via a 64 KB header check. Size caps: `50 MB` for `.zip`, `40 MB` for text/spreadsheets/docs, `80 MB` for PDF/images, and `150 MB` for audio/video.
+Before loading a full file into memory, the viewer skips folders, executables/installers (`.exe`, `.msi`, `.dmg`, `.dll`, `.apk`, etc.), unsupported proprietary archives (`.rar`, `.7z`), and compiled binary objects (detected by 64 KB magic-byte checks). Soft warning limits and hard memory caps scale dynamically with `navigator.deviceMemory`, JS heap quota, and viewport form factor—heavy payloads trigger an **Open anyway** confirmation prompt instead of failing silently, while PDF, raster/RAW/TIFF images, audio, video, 3D models, and PSD stream zero-copy through `Blob` storage.
 
 ## Shortcuts & Extras
 
