@@ -1,0 +1,236 @@
+.dv-log-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+}
+
+.dv-log-levels {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.dv-level-chip {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.dv-level-chip:not(.is-on) {
+  opacity: 0.48;
+}
+
+.dv-level-chip--ERROR.is-on,
+.dv-level-chip--FATAL.is-on {
+  background: var(--sem-error-bg);
+  color: var(--sem-error-fg);
+  border-color: color-mix(in srgb, var(--sem-error-fg) 30%, transparent);
+}
+
+.dv-level-chip--WARN.is-on {
+  background: var(--sem-warn-bg);
+  color: var(--sem-warn-fg);
+  border-color: color-mix(in srgb, var(--sem-warn-fg) 30%, transparent);
+}
+
+.dv-level-chip--INFO.is-on {
+  background: var(--sem-info-bg);
+  color: var(--sem-info-fg);
+  border-color: color-mix(in srgb, var(--sem-info-fg) 30%, transparent);
+}
+
+.dv-level-chip--DEBUG.is-on,
+.dv-level-chip--TRACE.is-on,
+.dv-level-chip--OTHER.is-on {
+  background: var(--sem-debug-bg);
+  color: var(--sem-debug-fg);
+  border-color: var(--border-strong);
+}
+
+.dv-level-count {
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.dv-log-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.dv-log-inner {
+  position: relative;
+  width: 100%;
+}
+
+.dv-log-row {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-hairline) 65%, transparent);
+}
+
+.dv-log-line {
+  display: flex;
+  align-items: flex-start;
+  min-height: 27px;
+  padding: 3px 14px 3px 0;
+  transition: background-color 80ms ease;
+}
+
+.dv-log-line:hover {
+  background: var(--bg-hover);
+}
+
+.dv-log-line.is-error {
+  background: var(--sem-error-bg);
+}
+
+.dv-log-line.is-warn {
+  background: var(--sem-warn-bg);
+}
+
+.dv-log-line.is-focused {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.dv-log-ln {
+  width: 56px;
+  min-width: 56px;
+  padding: 0 10px 0 8px;
+  text-align: right;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.dv-log-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 50px;
+  height: 18px;
+  margin-top: 1px;
+  margin-right: 10px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.dv-log-badge--FATAL {
+  background: var(--sem-fatal-bg);
+  color: var(--sem-fatal-fg);
+}
+
+.dv-log-badge--ERROR {
+  background: var(--sem-error-bg);
+  color: var(--sem-error-fg);
+}
+
+.dv-log-badge--WARN {
+  background: var(--sem-warn-bg);
+  color: var(--sem-warn-fg);
+}
+
+.dv-log-badge--INFO {
+  background: var(--sem-info-bg);
+  color: var(--sem-info-fg);
+}
+
+.dv-log-badge--DEBUG,
+.dv-log-badge--TRACE {
+  background: var(--sem-debug-bg);
+  color: var(--sem-debug-fg);
+}
+
+.dv-log-badge--CONT {
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.dv-log-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.dv-log-text.is-nowrap {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dv-log-text.is-wrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dv-log-ts {
+  color: var(--text-muted);
+}
+
+.dv-log-json-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-chrome);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+.dv-log-json-pill:hover {
+  background: var(--accent-soft);
+}
+
+.dv-log-json-drawer {
+  margin: 4px 14px 10px 116px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+@media (max-width: 640px) {
+  .dv-log-ln {
+    width: 42px;
+    min-width: 42px;
+    padding: 0 6px;
+  }
+
+  .dv-log-json-drawer {
+    margin-left: 16px;
+  }
+}

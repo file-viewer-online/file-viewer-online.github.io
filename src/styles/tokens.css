@@ -1,0 +1,145 @@
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-canvas: #f7f6f2;
+  --bg-surface: #ffffff;
+  --bg-chrome: #f1efe9;
+  --bg-subtle: #eae7df;
+  --bg-hover: rgba(28, 25, 23, 0.045);
+  --bg-active: rgba(28, 25, 23, 0.08);
+  --bg-backdrop: rgba(247, 246, 242, 0.88);
+  --bg-drawer: #ffffff;
+
+  --border-hairline: #e6e3dc;
+  --border-strong: #d4cfc5;
+  --border-focus: #1f5e5b;
+
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-muted: #8a847c;
+  --text-inverse: #ffffff;
+
+  --accent: #1f5e5b;
+  --accent-hover: #184b49;
+  --accent-soft: rgba(31, 94, 91, 0.09);
+  --accent-ring: rgba(31, 94, 91, 0.24);
+
+  /* Format badges — restrained archival ink tones */
+  --fmt-csv-bg: rgba(31, 94, 91, 0.1);
+  --fmt-csv-fg: #184b49;
+  --fmt-json-bg: rgba(161, 98, 7, 0.11);
+  --fmt-json-fg: #854d0e;
+  --fmt-log-bg: rgba(51, 65, 85, 0.1);
+  --fmt-log-fg: #334155;
+  --fmt-doc-bg: rgba(30, 64, 175, 0.09);
+  --fmt-doc-fg: #1e40af;
+  --fmt-md-bg: rgba(120, 53, 15, 0.09);
+  --fmt-md-fg: #78350f;
+
+  /* Log semantic levels */
+  --sem-fatal-fg: #991b1b;
+  --sem-fatal-bg: rgba(185, 28, 28, 0.12);
+  --sem-error-fg: #b91c1c;
+  --sem-error-bg: rgba(185, 28, 28, 0.075);
+  --sem-warn-fg: #a16207;
+  --sem-warn-bg: rgba(161, 98, 7, 0.08);
+  --sem-info-fg: #0369a1;
+  --sem-info-bg: rgba(3, 105, 161, 0.075);
+  --sem-debug-fg: #57534e;
+  --sem-debug-bg: rgba(87, 83, 78, 0.08);
+
+  /* Syntax highlighting (light paper palette) */
+  --syn-keyword: #1f5e5b;
+  --syn-string: #2c6e49;
+  --syn-number: #b45309;
+  --syn-bool: #1d4ed8;
+  --syn-null: #8a847c;
+  --syn-key: #1c1917;
+  --syn-comment: #8a847c;
+  --syn-fn: #7c2d12;
+  --syn-attr: #9a3412;
+  --syn-type: #0f766e;
+
+  --mark-bg: #fde68a;
+  --mark-fg: #1c1917;
+
+  --shadow-xs: 0 1px 2px rgba(28, 25, 23, 0.04);
+  --shadow-sm: 0 1px 3px rgba(28, 25, 23, 0.06), 0 1px 2px rgba(28, 25, 23, 0.04);
+  --shadow-md: 0 8px 24px rgba(28, 25, 23, 0.08), 0 2px 6px rgba(28, 25, 23, 0.04);
+  --shadow-drawer: -12px 0 32px rgba(28, 25, 23, 0.08);
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Newsreader', Georgia, 'Songti SC', 'Noto Serif SC', serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas,
+    'PingFang SC', monospace;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-canvas: #141413;
+  --bg-surface: #1c1b1a;
+  --bg-chrome: #181716;
+  --bg-subtle: #242220;
+  --bg-hover: rgba(236, 234, 228, 0.055);
+  --bg-active: rgba(236, 234, 228, 0.1);
+  --bg-backdrop: rgba(20, 20, 19, 0.86);
+  --bg-drawer: #1e1d1c;
+
+  --border-hairline: #2b2927;
+  --border-strong: #3d3a36;
+  --border-focus: #5bb5ae;
+
+  --text-primary: #eceae4;
+  --text-secondary: #a5a096;
+  --text-muted: #747068;
+  --text-inverse: #141413;
+
+  --accent: #5bb5ae;
+  --accent-hover: #70c7c0;
+  --accent-soft: rgba(91, 181, 174, 0.14);
+  --accent-ring: rgba(91, 181, 174, 0.28);
+
+  --fmt-csv-bg: rgba(91, 181, 174, 0.15);
+  --fmt-csv-fg: #7dd3cc;
+  --fmt-json-bg: rgba(251, 191, 36, 0.14);
+  --fmt-json-fg: #fbbf24;
+  --fmt-log-bg: rgba(148, 163, 184, 0.14);
+  --fmt-log-fg: #cbd5e1;
+  --fmt-doc-bg: rgba(96, 165, 250, 0.14);
+  --fmt-doc-fg: #93c5fd;
+  --fmt-md-bg: rgba(251, 146, 60, 0.14);
+  --fmt-md-fg: #fdba74;
+
+  --sem-fatal-fg: #fca5a5;
+  --sem-fatal-bg: rgba(239, 68, 68, 0.2);
+  --sem-error-fg: #f87171;
+  --sem-error-bg: rgba(239, 68, 68, 0.12);
+  --sem-warn-fg: #fbbf24;
+  --sem-warn-bg: rgba(245, 158, 11, 0.13);
+  --sem-info-fg: #38bdf8;
+  --sem-info-bg: rgba(56, 189, 248, 0.12);
+  --sem-debug-fg: #a5a096;
+  --sem-debug-bg: rgba(165, 160, 150, 0.12);
+
+  --syn-keyword: #5bb5ae;
+  --syn-string: #86efac;
+  --syn-number: #fbbf24;
+  --syn-bool: #60a5fa;
+  --syn-null: #8e8980;
+  --syn-key: #eceae4;
+  --syn-comment: #747068;
+  --syn-fn: #fdba74;
+  --syn-attr: #f59e0b;
+  --syn-type: #2dd4bf;
+
+  --mark-bg: rgba(250, 204, 21, 0.28);
+  --mark-fg: #fef3c7;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.48);
+}
