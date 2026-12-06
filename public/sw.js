@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dropview-v1';
+const CACHE_NAME = 'fvo-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

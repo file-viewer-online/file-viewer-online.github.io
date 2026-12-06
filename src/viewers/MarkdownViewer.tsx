@@ -92,20 +92,20 @@ export default function MarkdownViewer({
     navigator.clipboard.writeText(codeText).then(
       () => {
         const old = copyBtn.textContent;
-        copyBtn.textContent = '已复制';
-        onNotify('已复制代码块');
+        copyBtn.textContent = 'Copied';
+        onNotify('Copied code block');
         window.setTimeout(() => {
-          copyBtn.textContent = old || '复制';
+          copyBtn.textContent = old || 'Copy';
         }, 1200);
       },
-      () => onNotify('复制失败，请检查剪贴板权限')
+      () => onNotify('Failed to copy — check clipboard permissions')
     );
   };
 
   const copyAllMarkdown = () => {
     navigator.clipboard.writeText(decoded.text).then(
-      () => onNotify('已复制 Markdown 原文'),
-      () => onNotify('复制失败，请检查剪贴板权限')
+      () => onNotify('Copied Markdown source'),
+      () => onNotify('Failed to copy — check clipboard permissions')
     );
   };
 
@@ -113,7 +113,7 @@ export default function MarkdownViewer({
     <div className="dv-doc-wrap">
       <div className="dv-toolbar">
         <div className="dv-toolbar-group">
-          <div className="dv-segmented" role="tablist" aria-label="Markdown 视图切换">
+          <div className="dv-segmented" role="tablist" aria-label="Markdown view">
             <button
               type="button"
               role="tab"
@@ -122,7 +122,7 @@ export default function MarkdownViewer({
               onClick={() => setMode('preview')}
             >
               <BookOpen size={13} />
-              <span>渲染阅读</span>
+              <span>Preview</span>
             </button>
             <button
               type="button"
@@ -132,7 +132,7 @@ export default function MarkdownViewer({
               onClick={() => setMode('raw')}
             >
               <Code2 size={13} />
-              <span>源码</span>
+              <span>Source</span>
             </button>
           </div>
 
@@ -143,18 +143,18 @@ export default function MarkdownViewer({
               onClick={() => setShowToc((v) => !v)}
             >
               <List size={13} />
-              <span>目录 ({rendered.headings.length})</span>
+              <span>Contents ({rendered.headings.length})</span>
             </button>
           )}
         </div>
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
-            {formatNumber(rendered.wordCount)} 字 · 约 {rendered.readingMinutes} 分钟阅读
+            {formatNumber(rendered.wordCount)} words · {rendered.readingMinutes} min read
           </span>
           <button type="button" className="dv-btn" onClick={copyAllMarkdown}>
             <Copy size={13} />
-            <span>复制原文</span>
+            <span>Copy</span>
           </button>
           <span className="dv-divider-v" aria-hidden="true" />
           <FormatEncodingControls
@@ -182,7 +182,7 @@ export default function MarkdownViewer({
           ) : (
             <article className="dv-paper">
               {rendered.frontmatter.length > 0 && (
-                <div className="dv-frontmatter" aria-label="文档元信息">
+                <div className="dv-frontmatter" aria-label="Document metadata">
                   {rendered.frontmatter.map((item, idx) => (
                     <span key={idx} className="dv-frontmatter-item">
                       <span className="dv-frontmatter-key">{item.key}:</span>

@@ -10,8 +10,8 @@ export function TocSidebar({ headings, activeId, onSelect }: TocSidebarProps) {
   if (headings.length === 0) return null;
 
   return (
-    <aside className="dv-toc" aria-label="文档目录大纲">
-      <h2 className="dv-toc-title">目录大纲</h2>
+    <aside className="dv-toc" aria-label="Table of contents">
+      <h2 className="dv-toc-title">Contents</h2>
       <ul className="dv-toc-list">
         {headings.map((h) => {
           const depthClass =

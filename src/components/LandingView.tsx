@@ -1,6 +1,6 @@
-import { FolderOpen, Lock, Sparkles, UploadCloud } from 'lucide-react';
+import { FileUp } from 'lucide-react';
+import { Fragment } from 'react';
 import { SAMPLE_SPECS } from '../utils/samples';
-import { FormatBadge } from './FormatBadge';
 
 interface LandingViewProps {
   onOpenPicker: () => void;
@@ -15,11 +15,13 @@ export function LandingView({
 }: LandingViewProps) {
   return (
     <main className="dv-landing">
-      <div className="dv-landing-inner">
-        <h1 className="dv-hero-title">拖入文件，即刻开始阅读</h1>
-        <p className="dv-hero-subtitle">
-          无需安装、不进编辑器、不上传任何内容到服务器。在浏览器中用更舒服的排版查看表格、JSON、日志、Word 与 Markdown。
-        </p>
+      <div className="dv-hero">
+        <div className="dv-intro">
+          <h1 className="dv-hero-title">File Viewer Online</h1>
+          <p className="dv-hero-tagline">
+            View CSV, JSON, LOG, Word and Markdown in your browser. Nothing is uploaded.
+          </p>
+        </div>
 
         <div
           className="dv-dropzone"
@@ -35,64 +37,104 @@ export function LandingView({
           }}
         >
           <div className="dv-dropzone-icon" aria-hidden="true">
-            <UploadCloud size={24} strokeWidth={1.8} />
+            <FileUp size={32} strokeWidth={1.5} />
           </div>
-          <p className="dv-dropzone-heading">把文件拖到页面任意位置</p>
-          <p className="dv-dropzone-sub">支持同时拖入多个文件，自动分标签页并识别编码与格式</p>
-          <div className="dv-dropzone-actions">
-            <span className="dv-btn dv-btn--primary">
-              <FolderOpen size={14} />
-              选择本地文件
-            </span>
-            <span className="dv-kbd-hint">
-              或直接按 <kbd className="dv-kbd">Ctrl / ⌘ + V</kbd> 粘贴文本内容
-            </span>
-          </div>
+          <p className="dv-dropzone-heading">Drop your file here</p>
+          <p className="dv-dropzone-sub">
+            CSV, TSV, JSON, LOG, DOCX, MD
+            <br />
+            Parsed locally — never leaves your device.
+          </p>
+          <span className="dv-btn dv-btn--primary dv-browse-btn">Browse files</span>
         </div>
 
-        <div className="dv-formats-row" aria-label="支持的文件格式">
-          <span className="dv-format-item">
-            <FormatBadge kind="csv" /> CSV / TSV / TAB
-          </span>
-          <span className="dv-format-item">
-            <FormatBadge kind="json" /> JSON / JSONL
-          </span>
-          <span className="dv-format-item">
-            <FormatBadge kind="log" /> LOG / OUT / TXT
-          </span>
-          <span className="dv-format-item">
-            <FormatBadge kind="docx" /> DOCX / DOC
-          </span>
-          <span className="dv-format-item">
-            <FormatBadge kind="markdown" /> Markdown
-          </span>
-        </div>
-
-        <section className="dv-samples-section" aria-label="快速体验内置示例">
-          <p className="dv-samples-label">手边暂无文件？点击下方内置示例直接预览效果</p>
-          <div className="dv-samples-list">
-            {SAMPLE_SPECS.map((sample) => (
+        <div className="dv-samples-inline" aria-label="Sample files">
+          <span>Try:</span>
+          {SAMPLE_SPECS.map((sample, idx) => (
+            <Fragment key={sample.id}>
+              {idx > 0 && <span aria-hidden="true">·</span>}
               <button
-                key={sample.id}
                 type="button"
-                className="dv-sample-btn"
+                className="dv-sample-link"
                 id={`sample-btn-${sample.id}`}
                 disabled={loadingSampleId === sample.id}
                 onClick={() => onLoadSample(sample.id)}
               >
-                <FormatBadge kind={sample.kind} />
-                <span>{sample.name}</span>
-                {loadingSampleId === sample.id && <Sparkles size={12} />}
+                {sample.name}
               </button>
-            ))}
-          </div>
-        </section>
+            </Fragment>
+          ))}
+        </div>
 
-        <p className="dv-privacy-note">
-          <Lock size={13} />
-          <span>100% 本地解析：文件仅在当前浏览器标签页内存中读取，关闭页面即释放。</span>
-        </p>
+        <a className="dv-scroll-cue" href="#how-it-works">
+          How it works
+        </a>
       </div>
+
+      <article className="dv-about" id="how-it-works">
+        <h2>How it works</h2>
+        <ol>
+          <li>
+            <strong>Pick or drop a file.</strong> Drop one or more files anywhere on the page,
+            click <strong>Browse files</strong>, or press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> +{' '}
+            <kbd>V</kbd> to open text from the clipboard.
+          </li>
+          <li>
+            <strong>Parsed locally in memory.</strong> Your file is read directly by this browser
+            tab with automatic format and encoding detection. No upload request is ever sent.
+          </li>
+          <li>
+            <strong>Inspect cleanly.</strong> Virtualized tables and logs stay responsive on large
+            files, with instant search (<kbd>/</kbd>), sorting, outline navigation, and theme
+            switching.
+          </li>
+        </ol>
+
+        <h2>Supported formats</h2>
+        <ul>
+          <li>
+            <strong>CSV, TSV &amp; TAB.</strong> Auto-detects commas, tabs, semicolons, pipes, and
+            UTF-8 / UTF-16 / GB18030 / Windows-1252 encodings. Includes column sorting, resizing,
+            full-table search, and a row detail drawer.
+          </li>
+          <li>
+            <strong>JSON &amp; JSONL.</strong> Collapsible structure tree and formatted raw view,
+            search with auto-expanded matches, and one-click JSONPath or value copy.
+          </li>
+          <li>
+            <strong>LOG &amp; TXT.</strong> Level filtering, stack trace grouping, regex search,
+            quick jump to previous/next <code>ERROR</code>, and expandable inline JSON payloads.
+          </li>
+          <li>
+            <strong>Word (.docx / .doc).</strong> Switch between a clean Reader view with a table
+            of contents and an Original page layout view. Legacy <code>.doc</code> files use
+            best-effort text extraction.
+          </li>
+          <li>
+            <strong>Markdown (.md).</strong> GitHub Flavored Markdown, frontmatter summary,
+            syntax-highlighted code blocks, KaTeX math, and a sticky outline.
+          </li>
+        </ul>
+
+        <h2>FAQ</h2>
+
+        <h3>Is my file uploaded anywhere?</h3>
+        <p>
+          No. Everything is decoded and rendered locally by JavaScript running in this browser tab.
+          Closing the tab clears all file data from memory.
+        </p>
+
+        <h3>Can I open multiple files at once?</h3>
+        <p>
+          Yes. Drag or select multiple files to open each in its own tab at the top of the screen.
+        </p>
+
+        <h3>Does it work offline?</h3>
+        <p>
+          Yes. Install the app from your browser&apos;s address bar or menu to cache the viewer for
+          offline use.
+        </p>
+      </article>
     </main>
   );
 }

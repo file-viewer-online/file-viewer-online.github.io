@@ -13,13 +13,13 @@ export interface ParsedCsv {
 function getDelimiterLabel(delimiter: string): string {
   switch (delimiter) {
     case ',':
-      return '逗号 (,)';
+      return 'Comma (,)';
     case '\t':
-      return '制表符 (Tab)';
+      return 'Tab';
     case ';':
-      return '分号 (;)';
+      return 'Semicolon (;)';
     case '|':
-      return '竖线 (|)';
+      return 'Pipe (|)';
     default:
       return `"${delimiter}"`;
   }
@@ -75,8 +75,8 @@ export function parseCsvText(text: string, hasHeaderRow: boolean): ParsedCsv {
   if (maxCols === 0) maxCols = 1;
 
   const headers = hasHeaderRow
-    ? Array.from({ length: maxCols }, (_, i) => rawRows[0]?.[i]?.trim() || `列 ${i + 1}`)
-    : Array.from({ length: maxCols }, (_, i) => `列 ${i + 1}`);
+    ? Array.from({ length: maxCols }, (_, i) => rawRows[0]?.[i]?.trim() || `Col ${i + 1}`)
+    : Array.from({ length: maxCols }, (_, i) => `Col ${i + 1}`);
 
   const dataRows = (hasHeaderRow ? rawRows.slice(1) : rawRows).map((r) => {
     if (r.length === maxCols) return r;

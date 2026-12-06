@@ -202,7 +202,7 @@ export function renderMarkdown(raw: string): RenderedMarkdown {
     return `<div class="dv-codeblock">
       <div class="dv-codeblock-head">
         <span>${escapeHtml(langLabel)}</span>
-        <button type="button" class="dv-code-copy">复制</button>
+        <button type="button" class="dv-code-copy">Copy</button>
       </div>
       <pre><code class="hljs${hasLang ? ` language-${escapeHtml(rawLang)}` : ''}">${highlighted}</code></pre>
     </div>\n`;

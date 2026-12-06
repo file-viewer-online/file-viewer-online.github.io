@@ -95,7 +95,7 @@ export function decodeBuffer(
 }
 
 export const ENCODING_OPTIONS: Array<{ value: EncodingChoice; label: string }> = [
-  { value: 'auto', label: '自动编码' },
+  { value: 'auto', label: 'Auto' },
   { value: 'utf-8', label: 'UTF-8' },
   { value: 'gb18030', label: 'GBK / GB18030' },
   { value: 'utf-16le', label: 'UTF-16LE' },

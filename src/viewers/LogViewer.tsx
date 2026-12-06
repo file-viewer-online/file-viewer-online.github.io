@@ -59,7 +59,7 @@ export default function LogViewer({
     } catch (err) {
       return {
         regex: null,
-        error: err instanceof Error ? err.message : '正则表达式格式无效',
+        error: err instanceof Error ? err.message : 'Invalid regular expression',
       };
     }
   }, [query, useRegex, caseSensitive]);
@@ -122,7 +122,7 @@ export default function LogViewer({
 
   const jumpError = (direction: 'prev' | 'next') => {
     if (visibleErrorPositions.length === 0) {
-      onNotify('当前筛选结果中没有 ERROR 日志');
+      onNotify('No matching ERROR entries');
       return;
     }
 
@@ -147,8 +147,8 @@ export default function LogViewer({
   const copyFiltered = () => {
     const content = filteredEntries.map((e) => e.raw).join('\n');
     navigator.clipboard.writeText(content).then(
-      () => onNotify(`已复制 ${formatNumber(filteredEntries.length)} 行日志`),
-      () => onNotify('复制失败，请检查剪贴板权限')
+      () => onNotify(`Copied ${formatNumber(filteredEntries.length)} lines`),
+      () => onNotify('Failed to copy — check clipboard permissions')
     );
   };
 
@@ -160,7 +160,7 @@ export default function LogViewer({
     <div className="dv-log-wrap">
       <div className="dv-toolbar">
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 220 }}>
-          <div className="dv-log-levels" role="group" aria-label="日志级别过滤">
+          <div className="dv-log-levels" role="group" aria-label="Log level filter">
             {visibleLevels.map((lvl) => {
               const isOn = enabledLevels.has(lvl);
               return (
@@ -186,16 +186,18 @@ export default function LogViewer({
                 ref={searchInputRef}
                 type="text"
                 className="dv-search-input"
-                placeholder={useRegex ? '正则筛选日志… (/)' : '关键词过滤日志… (/)'}
+                placeholder={useRegex ? 'Filter with regex…' : 'Filter logs…'}
+                aria-label="Filter logs"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
+              {!query && <kbd className="dv-search-kbd">/</kbd>}
               <span className="dv-search-meta">
                 {query && (
                   <button
                     type="button"
                     className="dv-search-clear"
-                    aria-label="清空搜索"
+                    aria-label="Clear search"
                     onClick={() => setQuery('')}
                   >
                     <X size={12} />
@@ -208,7 +210,7 @@ export default function LogViewer({
               type="button"
               className={`dv-btn ${useRegex ? 'is-active' : ''}`}
               onClick={() => setUseRegex((v) => !v)}
-              title="正则匹配模式"
+              title="Regular expression"
             >
               .*
             </button>
@@ -216,7 +218,7 @@ export default function LogViewer({
               type="button"
               className={`dv-btn ${caseSensitive ? 'is-active' : ''}`}
               onClick={() => setCaseSensitive((v) => !v)}
-              title="区分大小写"
+              title="Match case"
             >
               Aa
             </button>
@@ -230,20 +232,20 @@ export default function LogViewer({
               className="dv-btn"
               onClick={() => jumpError('prev')}
               disabled={visibleErrorPositions.length === 0}
-              title="上一个 ERROR"
+              title="Previous ERROR"
             >
               <ArrowUp size={13} />
-              <span>上一个 ERROR</span>
+              <span>Prev</span>
             </button>
             <button
               type="button"
               className="dv-btn"
               onClick={() => jumpError('next')}
               disabled={visibleErrorPositions.length === 0}
-              title="下一个 ERROR"
+              title="Next ERROR"
             >
               <ArrowDown size={13} />
-              <span>下一个</span>
+              <span>Next</span>
             </button>
           </div>
 
@@ -251,10 +253,10 @@ export default function LogViewer({
             type="button"
             className={`dv-btn ${wrapLines ? 'is-active' : ''}`}
             onClick={() => setWrapLines((v) => !v)}
-            title="切换自动换行"
+            title="Toggle line wrap"
           >
             <WrapText size={13} />
-            <span>换行</span>
+            <span>Wrap</span>
           </button>
 
           <button
@@ -262,13 +264,14 @@ export default function LogViewer({
             className="dv-btn"
             onClick={copyFiltered}
             disabled={filteredEntries.length === 0}
+            title="Copy filtered lines"
           >
             <Copy size={13} />
-            <span>复制筛选结果</span>
+            <span>Copy</span>
           </button>
 
           <span className="dv-stat-pill">
-            {formatNumber(filteredEntries.length)} / {formatNumber(parsed.entries.length)} 行
+            {formatNumber(filteredEntries.length)} / {formatNumber(parsed.entries.length)} lines
           </span>
           <span className="dv-divider-v" aria-hidden="true" />
           <FormatEncodingControls
@@ -283,13 +286,13 @@ export default function LogViewer({
 
       {regexCheck.error && (
         <div className="dv-banner-error">
-          <span>正则表达式错误：{regexCheck.error}</span>
+          <span>Regex error: {regexCheck.error}</span>
         </div>
       )}
 
       {filteredEntries.length === 0 ? (
         <div className="dv-state-box">
-          <p>当前级别和搜索条件下暂无匹配的日志。</p>
+          <p>No log lines match the current filter.</p>
           <button
             type="button"
             className="dv-btn"
@@ -298,7 +301,7 @@ export default function LogViewer({
               setEnabledLevels(new Set(LEVEL_ORDER));
             }}
           >
-            重置所有过滤条件
+            Reset filters
           </button>
         </div>
       ) : (
@@ -365,7 +368,7 @@ export default function LogViewer({
                           onClick={() => toggleJsonRow(entry.lineNumber)}
                         >
                           <Braces size={10} />
-                          <span>{isJsonExpanded ? '收起 JSON' : '展开 JSON'}</span>
+                          <span>{isJsonExpanded ? 'Hide JSON' : 'JSON'}</span>
                         </button>
                       )}
                     </div>

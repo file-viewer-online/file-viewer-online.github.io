@@ -8,26 +8,26 @@ export interface SampleSpec {
 }
 
 export const SAMPLE_SPECS: SampleSpec[] = [
-  { id: 'csv', name: '销售明细.csv', kind: 'csv', subtitle: '120 行表格' },
-  { id: 'json', name: '服务配置.json', kind: 'json', subtitle: '嵌套配置树' },
-  { id: 'log', name: '网关日志.log', kind: 'log', subtitle: '分级日志与堆栈' },
-  { id: 'md', name: '系统架构说明.md', kind: 'markdown', subtitle: '代码 · 表格 · 公式' },
-  { id: 'docx', name: '季度评审报告.docx', kind: 'docx', subtitle: 'Word 排版文档' },
+  { id: 'csv', name: 'sales.csv', kind: 'csv', subtitle: '120 rows' },
+  { id: 'json', name: 'config.json', kind: 'json', subtitle: 'Nested config' },
+  { id: 'log', name: 'gateway.log', kind: 'log', subtitle: 'Levels & traces' },
+  { id: 'md', name: 'guide.md', kind: 'markdown', subtitle: 'GFM & math' },
+  { id: 'docx', name: 'report.docx', kind: 'docx', subtitle: 'Word layout' },
 ];
 
 function buildCsvSample(): string {
-  const regions = ['华东区', '华北区', '华南区', '西南区', '海外亚太'];
+  const regions = ['North America', 'Europe', 'Asia Pacific', 'Latin America', 'Middle East'];
   const products = [
-    '企业协同套件 Pro',
-    '云端分析引擎',
-    '数据归档存储 10TB',
-    'API 网关标准版',
-    '实时日志检索插件',
+    'Team Workspace Pro',
+    'Cloud Analytics Engine',
+    'Archive Storage 10TB',
+    'API Gateway Standard',
+    'Live Log Search Add-on',
   ];
-  const statuses = ['已交付', '已交付', '已交付', '待确认', '退款中'];
-  const owners = ['林致远', '陈思敏', '周子墨', '陆清晏', '张一帆', '赵微澜'];
+  const statuses = ['Delivered', 'Delivered', 'Delivered', 'Pending', 'Refunded'];
+  const owners = ['Alex Morgan', 'Elena Vance', 'Marcus Chen', 'Priya Nair', 'Sam Rivera', 'Claire Brooks'];
 
-  const lines = ['订单编号,下单日期,区域,产品名称,客户备注,数量,单价(元),金额(元),状态,负责人'];
+  const lines = ['Order ID,Order Date,Region,Product,Notes,Qty,Unit Price ($),Total ($),Status,Owner'];
   for (let i = 1; i <= 120; i += 1) {
     const id = `ORD-2026-${String(1000 + i)}`;
     const month = String(((i - 1) % 12) + 1).padStart(2, '0');
@@ -35,16 +35,16 @@ function buildCsvSample(): string {
     const region = regions[i % regions.length];
     const product = products[i % products.length];
     const qty = ((i * 7) % 15) + 1;
-    const price = [1280, 3600, 980, 2400, 1550][i % 5];
+    const price = [128, 360, 98, 240, 155][i % 5];
     const total = qty * price;
     const status = statuses[i % statuses.length];
     const owner = owners[i % owners.length];
     const note =
       i % 4 === 0
-        ? `"需附带增值税专票, 交付邮箱 ops-${i}@example.com"`
+        ? `"Include VAT invoice, send receipt to ops-${i}@example.com"`
         : i % 5 === 0
-        ? '"优先部署至华东节点, 按季度结算"'
-        : '标准合同条款';
+        ? '"Priority US-East deployment, billed quarterly"'
+        : 'Standard terms';
     lines.push(
       `${id},2026-${month}-${day},${region},${product},${note},${qty},${price},${total},${status},${owner}`
     );
@@ -55,14 +55,14 @@ function buildCsvSample(): string {
 function buildJsonSample(): string {
   return JSON.stringify(
     {
-      service: 'online-viewer-gateway',
+      service: 'file-viewer-online',
       version: '2.4.1',
       environment: 'production',
       zeroUploadPolicy: true,
       maintainer: {
-        team: 'Platform Experience',
-        contact: 'ops@dropview.local',
-        onCallRotation: ['Lin', 'Chen', 'Zhou'],
+        team: 'Web Tools',
+        contact: 'hello@file-viewer-online.github.io',
+        onCallRotation: ['Alex', 'Elena', 'Marcus'],
       },
       formats: [
         { kind: 'csv', maxPreviewRows: 500000, autoDetectDelimiter: true, virtualized: true },
@@ -79,7 +79,7 @@ function buildJsonSample(): string {
       },
       featureFlags: {
         clipboardPasteOpen: true,
-        gbkAutoDetection: true,
+        encodingAutoDetection: true,
         deprecatedLegacyXml: null,
       },
     },
@@ -90,12 +90,12 @@ function buildJsonSample(): string {
 
 function buildLogSample(): string {
   return [
-    '2026-12-06T07:10:02.114Z [INFO] gateway.bootstrap - Starting DropView static edge router v2.4.1',
+    '2026-12-06T07:10:02.114Z [INFO] gateway.bootstrap - Starting File Viewer Online static edge router v2.4.1',
     '2026-12-06T07:10:02.289Z [DEBUG] config.loader - Loaded 5 format parsers (lazy chunks enabled)',
-    '2026-12-06T07:10:03.004Z [INFO] pwa.cache - ServiceWorker activated {"cache":"dropview-v1","precacheCount":4,"offlineReady":true}',
-    '2026-12-06T07:11:15.420Z [WARN] encoding.detector - Non-UTF8 byte sequence detected in upload stream; switching decoder to GB18030',
+    '2026-12-06T07:10:03.004Z [INFO] pwa.cache - ServiceWorker activated {"cache":"fvo-v2","precacheCount":4,"offlineReady":true}',
+    '2026-12-06T07:11:15.420Z [WARN] encoding.detector - Non-UTF8 byte sequence detected in local stream; switching decoder to GB18030',
     '2026-12-06T07:11:18.902Z [INFO] csv.parser - Parsed 120 rows in 4.2ms {"delimiter":",","columns":10,"encoding":"GB18030"}',
-    '2026-12-06T07:12:41.557Z [ERROR] docx.preview - Failed to resolve embedded custom font "FZShuSong-Z01"; falling back to system serif',
+    '2026-12-06T07:12:41.557Z [ERROR] docx.preview - Failed to resolve embedded font "CustomSerif-Regular"; falling back to system serif',
     '  at FontResolver.resolve (src/utils/docParser.ts:48:15)',
     '  at async renderOriginalLayout (src/viewers/DocViewer.tsx:92:9)',
     '  at async handleTabOpen (src/App.tsx:164:5)',
@@ -112,36 +112,36 @@ function buildLogSample(): string {
 
 function buildMarkdownSample(): string {
   return `---
-title: DropView 本地文件阅读器架构说明
-author: Platform Experience
+title: File Viewer Online — Architecture Overview
+author: Web Tools
 updated: 2026-12-06
 status: Production Ready
 ---
 
-# DropView 本地文件阅读器架构说明
+# File Viewer Online — Architecture Overview
 
-**DropView** 是一个完全在浏览器本地运行的只读多格式文件查看器。你拖入的每一个文件都不会离开本机，适合日常快速查阅各类技术文档、数据报表与日志文件。
+**File Viewer Online** is a read-only multi-format file inspector that runs entirely in your browser. Files never leave your device, making it ideal for quick checks of exports, configs, logs, and technical docs.
 
-> 设计初衷：在 VS Code 里看带公式的 Markdown、宽表格 CSV、或者切来切去看 Word 文档都很费劲；打开浏览器拖进去即可直接进入阅读状态。
+> Why: Opening wide CSV exports, math-heavy Markdown, or Word docs inside an IDE or uploading them to random web tools adds friction. Drop a file in the tab and start reading immediately.
 
-## 1. 支持格式与处理引擎
+## 1. Supported Formats & Engines
 
-| 格式类型 | 核心解析库 | 关键体验优化 | 隐私安全性 |
+| Format | Core Engine | Key Optimizations | Privacy |
 | :--- | :--- | :--- | :--- |
-| **CSV / TSV** | PapaParse + Virtualizer | 自动识别 UTF-8 / GBK，十万行流畅滚动 | 100% 本地 |
-| **JSON / JSONL** | Native JSON + Tree View | 节点折叠、搜索直达、一键复制 JSONPath | 100% 本地 |
-| **LOG 日志** | 流式分块解析 + 虚拟列表 | 级别高亮、堆栈归组、点击展开行内 JSON | 100% 本地 |
-| **Word (.docx)** | Mammoth + docx-preview | 支持**阅读排版**与**原版页面**双模式切换 | 100% 本地 |
-| **Markdown** | Marked + highlight.js + KaTeX | 代码复制、目录大纲、GFM 表格与数学公式 | 100% 本地 |
+| **CSV / TSV** | PapaParse + Virtualizer | Auto-detects UTF-8 / UTF-16 / GB18030, smooth scrolling | 100% Local |
+| **JSON / JSONL** | Native JSON + Tree View | Collapsible nodes, search auto-expand, JSONPath copy | 100% Local |
+| **LOG** | Line Parser + Virtual List | Level filters, grouped stack traces, inline JSON viewer | 100% Local |
+| **Word (.docx)** | Mammoth + docx-preview | Switchable **Reader** flow and **Original** page layout | 100% Local |
+| **Markdown** | Marked + highlight.js + KaTeX | Code copy, sticky outline, GFM tables, math formulas | 100% Local |
 
-## 2. 核心设计原则
+## 2. Design Principles
 
-- [x] **零后端架构**：静态产物可一键部署在 GitHub Pages
-- [x] **按需懒加载**：首屏不加载重型 Word 与表格引擎，打开极快
-- [x] **自适应明暗主题**：白天纸张质感，夜间护眼墨色（Word 原版页保持白纸显示）
-- [ ] **更多格式扩展**：后续可按需接入 Parquet / YAML / PDF 预览
+- [x] **Zero-backend static hosting**: Deploys cleanly as static assets on GitHub Pages
+- [x] **Lazy-loaded viewers**: Heavy parsers load on demand so first paint stays instant
+- [x] **Light and dark themes**: Crisp neutral surfaces with readable contrast in both modes
+- [ ] **More formats**: Extend on demand for YAML, Parquet, or PDF previews
 
-## 3. 代码高亮示例
+## 3. Syntax Highlighting Example
 
 \`\`\`typescript
 export async function openLocalFile(file: File): Promise<void> {
@@ -151,11 +151,11 @@ export async function openLocalFile(file: File): Promise<void> {
 }
 \`\`\`
 
-## 4. 数学公式渲染（KaTeX）
+## 4. Math Rendering (KaTeX)
 
-行内公式示例：当虚拟列表高度为 $H$、单行高度为 $h$ 时，可视区域仅需渲染约 $\\lceil H / h \\rceil + 2k$ 个 DOM 节点。
+Inline math: With viewport height $H$ and row height $h$, virtualization renders roughly $\\lceil H / h \\rceil + 2k$ DOM nodes.
 
-块级公式示例（信息熵评估编码复杂度）：
+Display math (Shannon entropy):
 
 $$
 H(X) = -\\sum_{i=1}^{n} p(x_i) \\log_2 p(x_i)
@@ -224,66 +224,66 @@ async function buildDocxArrayBuffer(): Promise<ArrayBuffer> {
   <w:body>
     <w:p>
       <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
-      <w:r><w:t>2026 Q4 研发效率与工具链评审报告</w:t></w:r>
+      <w:r><w:t>2026 Q4 Tooling &amp; Performance Review</w:t></w:r>
     </w:p>
     <w:p>
-      <w:r><w:t>本报告用于演示 Word (.docx) 文档在浏览器中的即时阅读体验。你可以切换顶部的 </w:t></w:r>
-      <w:r><w:rPr><w:b/></w:rPr><w:t>阅读排版</w:t></w:r>
-      <w:r><w:t> 与 </w:t></w:r>
-      <w:r><w:rPr><w:b/></w:rPr><w:t>原版排版</w:t></w:r>
-      <w:r><w:t> 模式，分别获得自适应正文阅读流或高保真纸面布局。</w:t></w:r>
+      <w:r><w:t>This sample demonstrates instant Word (.docx) viewing directly in your browser. Switch between </w:t></w:r>
+      <w:r><w:rPr><w:b/></w:rPr><w:t>Reader</w:t></w:r>
+      <w:r><w:t> and </w:t></w:r>
+      <w:r><w:rPr><w:b/></w:rPr><w:t>Original</w:t></w:r>
+      <w:r><w:t> mode in the toolbar to compare a responsive reading layout against the original paginated document.</w:t></w:r>
     </w:p>
     <w:p>
       <w:pPr><w:pStyle w:val="Heading2"/></w:pPr>
-      <w:r><w:t>一、核心指标达成情况</w:t></w:r>
+      <w:r><w:t>1. Key Metrics</w:t></w:r>
     </w:p>
     <w:p>
-      <w:r><w:t>本季度团队围绕“本地化、零等待”重构了文档与数据查阅流程，重点改善了跨格式打开耗时与中文编码兼容性：</w:t></w:r>
+      <w:r><w:t>Moving parsing and rendering completely into the browser tab eliminated server round-trips and improved initial load speed across all file types:</w:t></w:r>
     </w:p>
     <w:tbl>
       <w:tblPr>
         <w:tblW w:w="8600" w:type="dxa"/>
         <w:tblBorders>
-          <w:top w:val="single" w:sz="6" w:space="0" w:color="D4CFC5"/>
-          <w:left w:val="single" w:sz="6" w:space="0" w:color="D4CFC5"/>
-          <w:bottom w:val="single" w:sz="6" w:space="0" w:color="D4CFC5"/>
-          <w:right w:val="single" w:sz="6" w:space="0" w:color="D4CFC5"/>
-          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="E6E3DC"/>
-          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="E6E3DC"/>
+          <w:top w:val="single" w:sz="6" w:space="0" w:color="C8CFD9"/>
+          <w:left w:val="single" w:sz="6" w:space="0" w:color="C8CFD9"/>
+          <w:bottom w:val="single" w:sz="6" w:space="0" w:color="C8CFD9"/>
+          <w:right w:val="single" w:sz="6" w:space="0" w:color="C8CFD9"/>
+          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="DFE3EA"/>
+          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="DFE3EA"/>
         </w:tblBorders>
       </w:tblPr>
       <w:tr>
-        <w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>评估项目</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>上季度均值</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>本季度现状</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>结论</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Metric</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Previous</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Current</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Status</w:t></w:r></w:p></w:tc>
       </w:tr>
       <w:tr>
-        <w:tc><w:p><w:r><w:t>大表格首屏加载</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:t>3.8 秒</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:t>0.12 秒</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:t>大幅提升</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Large table first render</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>3.8 s</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>0.12 s</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Improved</w:t></w:r></w:p></w:tc>
       </w:tr>
       <w:tr>
-        <w:tc><w:p><w:r><w:t>GBK Excel CSV 乱码率</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Legacy CSV encoding errors</w:t></w:r></w:p></w:tc>
         <w:tc><w:p><w:r><w:t>18.5%</w:t></w:r></w:p></w:tc>
         <w:tc><w:p><w:r><w:t>0%</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:t>自动识别</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Auto-detected</w:t></w:r></w:p></w:tc>
       </w:tr>
       <w:tr>
-        <w:tc><w:p><w:r><w:t>外发服务器上传字节</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:t>随文件大小</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Bytes uploaded to server</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>File size</w:t></w:r></w:p></w:tc>
         <w:tc><w:p><w:r><w:t>0 B</w:t></w:r></w:p></w:tc>
-        <w:tc><w:p><w:r><w:t>纯浏览器解析</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Local only</w:t></w:r></w:p></w:tc>
       </w:tr>
     </w:tbl>
     <w:p>
       <w:pPr><w:pStyle w:val="Heading2"/></w:pPr>
-      <w:r><w:t>二、下阶段重点行动项</w:t></w:r>
+      <w:r><w:t>2. Next Steps</w:t></w:r>
     </w:p>
-    <w:p><w:r><w:t>• 持续完善离线 PWA 缓存策略，确保断网环境下直接打开本地目录文件。</w:t></w:r></w:p>
-    <w:p><w:r><w:t>• 优化超长日志文件的正则检索与多行堆栈折叠体验。</w:t></w:r></w:p>
-    <w:p><w:r><w:rPr><w:i/></w:rPr><w:t>备注：本文档由 DropView 内置示例生成器在浏览器内存中即时构建。</w:t></w:r></w:p>
+    <w:p><w:r><w:t>• Keep offline Service Worker cache lightweight for fast repeat visits.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>• Continue optimizing regex search and inline JSON drawers for large log files.</w:t></w:r></w:p>
+    <w:p><w:r><w:rPr><w:i/></w:rPr><w:t>Note: This document was generated locally in memory by File Viewer Online.</w:t></w:r></w:p>
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"/>
       <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
@@ -300,27 +300,27 @@ export async function buildSampleFile(id: string): Promise<{ name: string; buffe
   switch (id) {
     case 'csv': {
       const bytes = encoder.encode(buildCsvSample());
-      return { name: '销售明细.csv', buffer: bytes.buffer };
+      return { name: 'sales.csv', buffer: bytes.buffer };
     }
     case 'json': {
       const bytes = encoder.encode(buildJsonSample());
-      return { name: '服务配置.json', buffer: bytes.buffer };
+      return { name: 'config.json', buffer: bytes.buffer };
     }
     case 'log': {
       const bytes = encoder.encode(buildLogSample());
-      return { name: '网关日志.log', buffer: bytes.buffer };
+      return { name: 'gateway.log', buffer: bytes.buffer };
     }
     case 'md': {
       const bytes = encoder.encode(buildMarkdownSample());
-      return { name: '系统架构说明.md', buffer: bytes.buffer };
+      return { name: 'guide.md', buffer: bytes.buffer };
     }
     case 'docx': {
       const buffer = await buildDocxArrayBuffer();
-      return { name: '季度评审报告.docx', buffer };
+      return { name: 'report.docx', buffer };
     }
     default: {
       const bytes = encoder.encode(buildMarkdownSample());
-      return { name: '系统架构说明.md', buffer: bytes.buffer };
+      return { name: 'guide.md', buffer: bytes.buffer };
     }
   }
 }

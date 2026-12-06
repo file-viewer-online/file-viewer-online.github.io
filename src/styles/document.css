@@ -3,7 +3,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-canvas);
+  background: var(--bg-desk);
 }
 
 .dv-doc-layout {
@@ -92,8 +92,10 @@
 }
 
 .dv-prose h1 {
-  font-family: var(--font-serif);
-  font-size: 30px;
+  font-family: var(--font-sans);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   margin: 0 0 18px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-hairline);
@@ -440,7 +442,7 @@
 
 .dv-docx-desk .docx-wrapper > section.docx {
   background: #ffffff !important;
-  color: #1c1917 !important;
+  color: #16181d !important;
   box-shadow: var(--shadow-md) !important;
   border: 1px solid var(--border-hairline);
   border-radius: 4px;

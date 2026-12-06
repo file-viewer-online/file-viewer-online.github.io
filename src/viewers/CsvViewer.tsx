@@ -97,7 +97,7 @@ export default function CsvViewer({
           const bn = Number(bv.replace(/,/g, ''));
           return (an - bn) * mult;
         }
-        return av.localeCompare(bv, 'zh-CN', { numeric: true, sensitivity: 'base' }) * mult;
+        return av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' }) * mult;
       });
     }
 
@@ -162,7 +162,7 @@ export default function CsvViewer({
   const copyText = (text: string, label: string) => {
     navigator.clipboard.writeText(text).then(
       () => onNotify(label),
-      () => onNotify('复制失败，请检查剪贴板权限')
+      () => onNotify('Failed to copy — check clipboard permissions')
     );
   };
 
@@ -185,10 +185,12 @@ export default function CsvViewer({
               ref={searchInputRef}
               type="text"
               className="dv-search-input"
-              placeholder="搜索全表任意单元格… (/)"
+              placeholder="Search rows…"
+              aria-label="Search rows"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            {!query && <kbd className="dv-search-kbd">/</kbd>}
             <span className="dv-search-meta">
               {query && (
                 <>
@@ -196,7 +198,7 @@ export default function CsvViewer({
                   <button
                     type="button"
                     className="dv-search-clear"
-                    aria-label="清空搜索"
+                    aria-label="Clear search"
                     onClick={() => setQuery('')}
                   >
                     <X size={12} />
@@ -210,29 +212,29 @@ export default function CsvViewer({
             type="button"
             className={`dv-btn ${hasHeader ? 'is-active' : ''}`}
             onClick={() => setHasHeader((v) => !v)}
-            title="切换是否将第一行作为列标题"
+            title="Treat first row as headers"
           >
             <Table2 size={13} />
-            <span>首行表头</span>
+            <span>Header</span>
           </button>
 
           <button
             type="button"
             className={`dv-btn ${!compact ? 'is-active' : ''}`}
             onClick={() => setCompact((v) => !v)}
-            title="切换表格行高密度"
+            title="Toggle row density"
           >
             <Rows3 size={13} />
-            <span>{compact ? '紧凑' : '舒适'}</span>
+            <span>{compact ? 'Compact' : 'Comfy'}</span>
           </button>
         </div>
 
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
             {query.trim()
-              ? `${formatNumber(filteredAndSortedIndices.length)} / ${formatNumber(parsed.rows.length)} 行`
-              : `${formatNumber(parsed.rows.length)} 行`}{' '}
-            × {parsed.headers.length} 列 · {parsed.delimiterLabel}
+              ? `${formatNumber(filteredAndSortedIndices.length)} / ${formatNumber(parsed.rows.length)} rows`
+              : `${formatNumber(parsed.rows.length)} rows`}{' '}
+            × {parsed.headers.length} cols · {parsed.delimiterLabel}
           </span>
           <span className="dv-divider-v" aria-hidden="true" />
           <FormatEncodingControls
@@ -247,19 +249,19 @@ export default function CsvViewer({
 
       {parsed.warnings.length > 0 && (
         <div className="dv-banner-warn">
-          <span>解析提示：{parsed.warnings[0]}</span>
+          <span>Parse warning: {parsed.warnings[0]}</span>
         </div>
       )}
 
       {parsed.headers.length === 0 ? (
         <div className="dv-state-box">
-          <p>该表格文件为空，没有可显示的记录。</p>
+          <p>This file is empty.</p>
         </div>
       ) : (
         <div className="dv-csv-scroll" ref={scrollRef}>
           <div className="dv-csv-table-inner" style={{ width: totalTableWidth }}>
             <div className="dv-csv-header" role="row">
-              <div className="dv-csv-rownum-head" title="点击任意行号可查看整行详情">
+              <div className="dv-csv-rownum-head" title="Click any row number to inspect">
                 #
               </div>
               {parsed.headers.map((header, colIdx) => {
@@ -271,7 +273,7 @@ export default function CsvViewer({
                     className={`dv-csv-th ${isSorted ? 'is-sorted' : ''}`}
                     style={{ width: effectiveWidths[colIdx] }}
                     onClick={() => toggleSort(colIdx)}
-                    title={`${header}（点击排序，可拖拽右侧边线调宽）`}
+                    title={`${header} (click to sort, drag edge to resize)`}
                   >
                     <span className="dv-csv-th-label">{header}</span>
                     <span className="dv-csv-sort-icon" aria-hidden="true">
@@ -300,9 +302,9 @@ export default function CsvViewer({
 
             {filteredAndSortedIndices.length === 0 ? (
               <div className="dv-state-box" style={{ minHeight: 220 }}>
-                <p>没有匹配 “{query}” 的数据行</p>
+                <p>No rows match &ldquo;{query}&rdquo;.</p>
                 <button type="button" className="dv-btn" onClick={() => setQuery('')}>
-                  清除筛选
+                  Clear search
                 </button>
               </div>
             ) : (
@@ -331,7 +333,7 @@ export default function CsvViewer({
                         type="button"
                         className="dv-csv-rownum"
                         onClick={() => setSelectedRowIdx(dataIdx)}
-                        title="查看整行字段详情"
+                        title="Inspect row"
                       >
                         {dataIdx + 1}
                       </button>
@@ -346,9 +348,9 @@ export default function CsvViewer({
                             className={`dv-csv-cell ${isNum ? 'is-num' : ''}`}
                             style={{ width: effectiveWidths[colIdx] }}
                             onClick={() => {
-                              if (cellVal) copyText(cellVal, '已复制单元格内容');
+                              if (cellVal) copyText(cellVal, 'Copied cell');
                             }}
-                            title={cellVal ? `${cellVal}\n（点击复制）` : '空值'}
+                            title={cellVal ? `${cellVal}\n(Click to copy)` : 'Empty'}
                           >
                             <span className="dv-csv-cell-text">
                               {cellVal ? (
@@ -379,15 +381,15 @@ export default function CsvViewer({
           onClick={() => setSelectedRowIdx(null)}
           role="dialog"
           aria-modal="true"
-          aria-label={`第 ${selectedRowIdx + 1} 行详情`}
+          aria-label={`Row ${selectedRowIdx + 1}`}
         >
           <div className="dv-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="dv-drawer-head">
-              <h3 className="dv-drawer-title">第 {selectedRowIdx + 1} 行详情</h3>
+              <h3 className="dv-drawer-title">Row {selectedRowIdx + 1}</h3>
               <button
                 type="button"
                 className="dv-btn dv-btn--icon dv-btn--ghost"
-                aria-label="关闭详情抽屉"
+                aria-label="Close drawer"
                 onClick={() => setSelectedRowIdx(null)}
               >
                 <X size={15} />
@@ -404,14 +406,14 @@ export default function CsvViewer({
                         <button
                           type="button"
                           className="dv-json-mini-btn"
-                          onClick={() => copyText(val, `已复制「${header}」`)}
+                          onClick={() => copyText(val, `Copied "${header}"`)}
                         >
-                          <Copy size={10} /> 复制
+                          <Copy size={10} /> Copy
                         </button>
                       )}
                     </div>
                     <div className="dv-drawer-val">
-                      {val || <span className="dv-csv-empty-cell">（空）</span>}
+                      {val || <span className="dv-csv-empty-cell">(empty)</span>}
                     </div>
                   </div>
                 );

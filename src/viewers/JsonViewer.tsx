@@ -26,7 +26,7 @@ interface ParsedJsonResult {
 function parseJsonOrJsonl(raw: string): ParsedJsonResult {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { kind: 'error', value: null, errorMessage: '文件内容为空' };
+    return { kind: 'error', value: null, errorMessage: 'File is empty' };
   }
 
   try {
@@ -53,7 +53,7 @@ function parseJsonOrJsonl(raw: string): ParsedJsonResult {
       }
     }
 
-    const msg = err instanceof Error ? err.message : 'JSON 语法解析失败';
+    const msg = err instanceof Error ? err.message : 'Invalid JSON syntax';
     return { kind: 'error', value: null, errorMessage: msg };
   }
 }
@@ -188,7 +188,7 @@ function JsonTreeNode({
           <button
             type="button"
             className="dv-json-toggle"
-            aria-label={expanded ? '折叠节点' : '展开节点'}
+            aria-label={expanded ? 'Collapse' : 'Expand'}
             onClick={() => setManualExpanded(!expanded)}
           >
             {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -229,10 +229,10 @@ function JsonTreeNode({
             <button
               type="button"
               className="dv-json-mini-btn"
-              onClick={() => onCopy(path, `已复制路径 ${path}`)}
-              title={`复制 JSONPath: ${path}`}
+              onClick={() => onCopy(path, `Copied ${path}`)}
+              title={`Copy JSONPath: ${path}`}
             >
-              路径
+              Path
             </button>
             <button
               type="button"
@@ -240,12 +240,12 @@ function JsonTreeNode({
               onClick={() =>
                 onCopy(
                   typeof value === 'string' ? value : JSON.stringify(value, null, 2),
-                  '已复制节点值'
+                  'Copied value'
                 )
               }
-              title="复制当前节点内容"
+              title="Copy value"
             >
-              <Copy size={10} /> 值
+              <Copy size={10} /> Copy
             </button>
           </span>
         </div>
@@ -311,7 +311,7 @@ export default function JsonViewer({
   const copyText = (text: string, msg: string) => {
     navigator.clipboard.writeText(text).then(
       () => onNotify(msg),
-      () => onNotify('复制失败，请检查剪贴板权限')
+      () => onNotify('Failed to copy — check clipboard permissions')
     );
   };
 
@@ -332,7 +332,7 @@ export default function JsonViewer({
     <div className="dv-json-wrap">
       <div className="dv-toolbar">
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 200 }}>
-          <div className="dv-segmented" role="tablist" aria-label="JSON 视图切换">
+          <div className="dv-segmented" role="tablist" aria-label="JSON view">
             <button
               type="button"
               role="tab"
@@ -341,7 +341,7 @@ export default function JsonViewer({
               onClick={() => setMode('tree')}
             >
               <ListTree size={13} />
-              <span>结构树</span>
+              <span>Tree</span>
             </button>
             <button
               type="button"
@@ -351,7 +351,7 @@ export default function JsonViewer({
               onClick={() => setMode('code')}
             >
               <Code2 size={13} />
-              <span>格式化源码</span>
+              <span>Raw</span>
             </button>
           </div>
 
@@ -363,16 +363,18 @@ export default function JsonViewer({
               ref={searchInputRef}
               type="text"
               className="dv-search-input"
-              placeholder="搜索键名或值… (/)"
+              placeholder="Search keys or values…"
+              aria-label="Search keys or values"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            {!query && <kbd className="dv-search-kbd">/</kbd>}
             <span className="dv-search-meta">
               {query && (
                 <button
                   type="button"
                   className="dv-search-clear"
-                  aria-label="清空搜索"
+                  aria-label="Clear search"
                   onClick={() => setQuery('')}
                 >
                   <X size={12} />
@@ -384,13 +386,13 @@ export default function JsonViewer({
           {mode === 'tree' && parsed.kind !== 'error' && (
             <div className="dv-toolbar-group" style={{ gap: 4 }}>
               <button type="button" className="dv-btn" onClick={() => applyExpandDepth(99)}>
-                全部展开
+                Expand all
               </button>
               <button type="button" className="dv-btn" onClick={() => applyExpandDepth(2)}>
-                展开 2 层
+                Depth 2
               </button>
               <button type="button" className="dv-btn" onClick={() => applyExpandDepth(1)}>
-                全部折叠
+                Collapse
               </button>
             </div>
           )}
@@ -400,17 +402,17 @@ export default function JsonViewer({
           {stats && (
             <span className="dv-stat-pill">
               {parsed.kind === 'jsonl'
-                ? `${formatNumber(parsed.lines?.length ?? 0)} 条 JSONL`
-                : `${formatNumber(stats.nodes)} 节点 · 深度 ${stats.maxDepth}`}
+                ? `${formatNumber(parsed.lines?.length ?? 0)} records`
+                : `${formatNumber(stats.nodes)} nodes · depth ${stats.maxDepth}`}
             </span>
           )}
           <button
             type="button"
             className="dv-btn"
-            onClick={() => copyText(prettyText, '已复制格式化 JSON')}
+            onClick={() => copyText(prettyText, 'Copied formatted JSON')}
           >
             <Copy size={13} />
-            <span>复制全部</span>
+            <span>Copy</span>
           </button>
           <span className="dv-divider-v" aria-hidden="true" />
           <FormatEncodingControls
@@ -425,7 +427,7 @@ export default function JsonViewer({
 
       {parsed.kind === 'error' && (
         <div className="dv-banner-error">
-          <span>JSON 解析错误：{parsed.errorMessage}（已为你展示原始内容）</span>
+          <span>JSON parse error: {parsed.errorMessage} (showing raw content)</span>
         </div>
       )}
 
@@ -445,13 +447,13 @@ export default function JsonViewer({
               return (
                 <div key={idx} className="dv-jsonl-card">
                   <div className="dv-jsonl-card-head">
-                    <span>第 {idx + 1} 条记录</span>
+                    <span>Record #{idx + 1}</span>
                     <button
                       type="button"
                       className="dv-json-mini-btn"
-                      onClick={() => copyText(JSON.stringify(item, null, 2), `已复制第 ${idx + 1} 条`)}
+                      onClick={() => copyText(JSON.stringify(item, null, 2), `Copied record #${idx + 1}`)}
                     >
-                      <Copy size={10} /> 复制
+                      <Copy size={10} /> Copy
                     </button>
                   </div>
                   <div className="dv-jsonl-card-body dv-json-tree">

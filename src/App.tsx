@@ -22,7 +22,7 @@ const LogViewer = lazy(() => import('./viewers/LogViewer'));
 const DocViewer = lazy(() => import('./viewers/DocViewer'));
 const MarkdownViewer = lazy(() => import('./viewers/MarkdownViewer'));
 
-const THEME_STORAGE_KEY = 'dropview-theme';
+const THEME_STORAGE_KEY = 'fvo-theme';
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -39,13 +39,13 @@ class ViewerErrorBoundary extends Component<{ children: ReactNode }, ErrorBounda
     if (this.state.error) {
       return (
         <div className="dv-state-box">
-          <p>渲染该文件时出现异常：{this.state.error.message}</p>
+          <p>Failed to render file: {this.state.error.message}</p>
           <button
             type="button"
             className="dv-btn"
             onClick={() => this.setState({ error: null })}
           >
-            重试渲染
+            Retry
           </button>
         </div>
       );
@@ -145,7 +145,7 @@ export default function App() {
           const buffer = await file.arrayBuffer();
           openBufferAsTab(file.name, buffer, file.size);
         } catch {
-          notify(`无法读取文件：${file.name}`);
+          notify(`Unable to read file: ${file.name}`);
         }
       }
     },
@@ -159,7 +159,7 @@ export default function App() {
         const sample = await buildSampleFile(sampleId);
         openBufferAsTab(sample.name, sample.buffer);
       } catch {
-        notify('示例文件生成失败');
+        notify('Failed to load sample');
       } finally {
         setLoadingSampleId(null);
       }
@@ -271,9 +271,9 @@ export default function App() {
         e.preventDefault();
         const kind = sniffTextKind(text);
         const bytes = new TextEncoder().encode(text);
-        const name = `剪贴板内容.${extForKind(kind)}`;
+        const name = `clipboard.${extForKind(kind)}`;
         openBufferAsTab(name, bytes.buffer, bytes.byteLength);
-        notify(`已从剪贴板识别为 ${kind.toUpperCase()} 打开`);
+        notify(`Opened from clipboard as ${kind.toUpperCase()}`);
       }
     };
 
@@ -374,7 +374,7 @@ export default function App() {
               fallback={
                 <div className="dv-state-box">
                   <div className="dv-spinner" />
-                  <span>正在按需加载阅读引擎…</span>
+                  <span>Loading viewer…</span>
                 </div>
               }
             >

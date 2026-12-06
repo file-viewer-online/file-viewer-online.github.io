@@ -124,12 +124,12 @@ export const FORMAT_META: Record<
   FileKind,
   { label: string; shortLabel: string; description: string }
 > = {
-  csv: { label: '表格 (CSV/TSV)', shortLabel: 'CSV', description: 'CSV / TSV / TAB 表格' },
-  json: { label: 'JSON / JSONL', shortLabel: 'JSON', description: 'JSON 与 JSONL 结构化数据' },
-  log: { label: '日志 (LOG)', shortLabel: 'LOG', description: '应用与系统日志' },
-  docx: { label: 'Word (.docx)', shortLabel: 'DOCX', description: 'Word 文档' },
-  doc: { label: 'Word (.doc)', shortLabel: 'DOC', description: '旧版 Word 二进制文档' },
-  markdown: { label: 'Markdown', shortLabel: 'MD', description: 'Markdown 文档与数学公式' },
+  csv: { label: 'CSV / TSV Table', shortLabel: 'CSV', description: 'CSV, TSV and delimited tables' },
+  json: { label: 'JSON / JSONL', shortLabel: 'JSON', description: 'JSON and newline-delimited JSON' },
+  log: { label: 'Log File', shortLabel: 'LOG', description: 'Application and system logs' },
+  docx: { label: 'Word (.docx)', shortLabel: 'DOCX', description: 'Word documents' },
+  doc: { label: 'Word (.doc)', shortLabel: 'DOC', description: 'Legacy Word binary documents' },
+  markdown: { label: 'Markdown', shortLabel: 'MD', description: 'Markdown documents with math' },
 };
 
 export const SWITCHABLE_TEXT_KINDS: FileKind[] = ['csv', 'json', 'log', 'markdown'];

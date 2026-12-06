@@ -28,73 +28,74 @@ export function TopBar({
           type="button"
           className="dv-brand"
           onClick={() => onSelectTab(null)}
-          title="返回首页 / 拖放区"
+          title="Home"
         >
-          <span className="dv-brand-mark" aria-hidden="true">
-            <FileText size={13} strokeWidth={2.2} />
-          </span>
-          <span className="dv-brand-text">DropView</span>
+          <FileText className="dv-brand-icon" size={17} strokeWidth={1.8} aria-hidden="true" />
+          <span className="dv-brand-text">File Viewer</span>
         </button>
 
         {tabs.length > 0 && (
-          <nav className="dv-tabs-scroll" aria-label="已打开文件标签页">
-            {tabs.map((tab) => {
-              const isActive = tab.id === activeTabId;
-              return (
-                <div
-                  key={tab.id}
-                  role="tab"
-                  tabIndex={0}
-                  aria-selected={isActive}
-                  className={`dv-tab ${isActive ? 'is-active' : ''}`}
-                  onClick={() => onSelectTab(tab.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectTab(tab.id);
-                    }
-                  }}
-                  title={tab.name}
-                >
-                  <FormatBadge kind={tab.kind} />
-                  <span className="dv-tab-name">{tab.name}</span>
-                  <button
-                    type="button"
-                    className="dv-tab-close"
-                    aria-label={`关闭 ${tab.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(tab.id);
+          <>
+            <span className="dv-divider-v" aria-hidden="true" />
+            <nav className="dv-tabs-scroll" aria-label="Open files">
+              {tabs.map((tab) => {
+                const isActive = tab.id === activeTabId;
+                return (
+                  <div
+                    key={tab.id}
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={isActive}
+                    className={`dv-tab ${isActive ? 'is-active' : ''}`}
+                    onClick={() => onSelectTab(tab.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectTab(tab.id);
+                      }
                     }}
+                    title={tab.name}
                   >
-                    <X size={12} />
-                  </button>
-                </div>
-              );
-            })}
-          </nav>
+                    <FormatBadge kind={tab.kind} />
+                    <span className="dv-tab-name">{tab.name}</span>
+                    <button
+                      type="button"
+                      className="dv-tab-close"
+                      aria-label={`Close ${tab.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(tab.id);
+                      }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+            </nav>
+          </>
         )}
       </div>
 
       <div className="dv-topbar-actions">
         <button
           type="button"
-          className="dv-btn"
+          className="dv-btn dv-btn--primary"
           onClick={onOpenPicker}
-          title="打开文件 (Ctrl/Cmd + O)"
+          title="Open file (Ctrl/Cmd + O)"
         >
           <FilePlus2 size={14} />
-          <span className="dv-btn-label-hide-sm">打开文件</span>
+          <span className="dv-btn-label-hide-sm">Open file</span>
         </button>
 
         <button
           type="button"
-          className="dv-btn dv-btn--icon"
+          className="dv-btn dv-btn--icon dv-btn--ghost"
           onClick={onToggleTheme}
-          aria-label={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
-          title={theme === 'light' ? '切换到深色模式' : '切换到浅色模式'}
+          aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+          title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
         >
-          {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
+          {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
         </button>
       </div>
     </header>

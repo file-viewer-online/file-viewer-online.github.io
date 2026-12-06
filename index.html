@@ -1,27 +1,50 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DropView — 本地多格式文件即拖即看工具（CSV / JSON / LOG / Word / Markdown）</title>
+    <title>File Viewer Online — View CSV, JSON, LOG, Word &amp; Markdown in Your Browser</title>
     <meta
       name="description"
-      content="纯前端零上传的轻量在线文件阅读器：拖入即可流畅阅读 CSV/TSV 表格、JSON/JSONL 数据、LOG 日志、Word (.docx/.doc) 文档与 Markdown。"
+      content="Open and inspect CSV, TSV, JSON, JSONL, LOG, Word (.docx/.doc) and Markdown files right in your browser. Nothing is uploaded — parsed locally on your device."
     />
-    <meta name="theme-color" content="#F7F6F2" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://file-viewer-online.github.io/" />
+    <meta name="theme-color" content="#F4F6FA" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#14171D" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap"
-      rel="stylesheet"
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="File Viewer Online" />
+    <meta
+      property="og:title"
+      content="File Viewer Online — View CSV, JSON, LOG, Word &amp; Markdown in Your Browser"
     />
+    <meta
+      property="og:description"
+      content="Open and inspect CSV, TSV, JSON, JSONL, LOG, Word and Markdown files right in your browser. Nothing is uploaded."
+    />
+    <meta property="og:url" content="https://file-viewer-online.github.io/" />
+    <meta name="twitter:card" content="summary" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "File Viewer Online",
+        "url": "https://file-viewer-online.github.io/",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "description": "View CSV, TSV, JSON, JSONL, LOG, Word (.docx/.doc) and Markdown files locally in your browser without uploading."
+      }
+    </script>
+
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('dropview-theme');
+          var saved = localStorage.getItem('fvo-theme');
           var theme =
             saved === 'light' || saved === 'dark'
               ? saved

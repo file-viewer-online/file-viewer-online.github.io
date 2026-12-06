@@ -56,7 +56,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Word 文档解析失败');
+        setError(err instanceof Error ? err.message : 'Failed to parse Word document');
         setReaderLoading(false);
       });
 
@@ -94,7 +94,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : '原版排版渲染失败');
+          setError(err instanceof Error ? err.message : 'Failed to render original layout');
           setOriginalLoading(false);
         }
       });
@@ -124,8 +124,8 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
       : scrollRef.current?.querySelector('.dv-prose')?.textContent ?? '';
     if (!text.trim()) return;
     navigator.clipboard.writeText(text.trim()).then(
-      () => onNotify('已复制文档纯文本'),
-      () => onNotify('复制失败，请检查剪贴板权限')
+      () => onNotify('Copied plain text'),
+      () => onNotify('Failed to copy — check clipboard permissions')
     );
   };
 
@@ -136,7 +136,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
       <div className="dv-toolbar">
         <div className="dv-toolbar-group">
           {!isLegacyDoc ? (
-            <div className="dv-segmented" role="tablist" aria-label="Word 阅读模式">
+            <div className="dv-segmented" role="tablist" aria-label="Word view">
               <button
                 type="button"
                 role="tab"
@@ -145,7 +145,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
                 onClick={() => setMode('reader')}
               >
                 <BookOpen size={13} />
-                <span>阅读排版</span>
+                <span>Reader</span>
               </button>
               <button
                 type="button"
@@ -155,11 +155,11 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
                 onClick={() => setMode('original')}
               >
                 <FileText size={13} />
-                <span>原版排版</span>
+                <span>Original</span>
               </button>
             </div>
           ) : (
-            <span className="dv-stat-pill">旧版 Word 二进制格式 (.doc)</span>
+            <span className="dv-stat-pill">Legacy Word (.doc)</span>
           )}
 
           {!isLegacyDoc && mode === 'reader' && headings.length > 0 && (
@@ -169,7 +169,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
               onClick={() => setShowToc((v) => !v)}
             >
               <List size={13} />
-              <span>目录 ({headings.length})</span>
+              <span>Contents ({headings.length})</span>
             </button>
           )}
         </div>
@@ -178,7 +178,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
           <span className="dv-stat-pill">{formatBytes(tab.size)}</span>
           <button type="button" className="dv-btn" onClick={copyPlainText}>
             <Copy size={13} />
-            <span>复制文本</span>
+            <span>Copy text</span>
           </button>
         </div>
       </div>
@@ -186,7 +186,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
       {isLegacyDoc && (
         <div className="dv-banner-warn">
           <span>
-            检测到旧版 Word 97–2003 二进制文件（.doc），纯浏览器端无法完整还原版式，以下已尽量提取可读文本段落。建议在 Word 或 WPS 中另存为 .docx 后再拖入。
+            Legacy Word 97–2003 binary format (.doc). Best-effort text extraction shown below — save as .docx for full layout.
           </span>
         </div>
       )}
@@ -210,14 +210,14 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
           {isLoading && (
             <div className="dv-state-box" style={{ minHeight: 200 }}>
               <div className="dv-spinner" />
-              <span>正在本地解析文档排版…</span>
+              <span>Parsing document…</span>
             </div>
           )}
 
           {isLegacyDoc ? (
             <article className="dv-paper dv-prose">
               {legacyParagraphs.length === 0 ? (
-                <p>未能从该 .doc 文件中提取出可读文本，请尝试转换为 .docx 格式。</p>
+                <p>No readable text could be extracted from this .doc file. Try converting it to .docx.</p>
               ) : (
                 legacyParagraphs.map((p, idx) => <p key={idx}>{p}</p>)
               )}
@@ -228,7 +228,7 @@ export default function DocViewer({ tab, onNotify }: ViewerProps) {
               <article
                 className="dv-paper dv-prose"
                 dangerouslySetInnerHTML={{
-                  __html: readerHtml || '<p>文档正文内容为空。</p>',
+                  __html: readerHtml || '<p>Document is empty.</p>',
                 }}
               />
             )

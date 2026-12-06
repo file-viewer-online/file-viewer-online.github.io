@@ -1,4 +1,4 @@
-const numFormatter = new Intl.NumberFormat('zh-CN');
+const numFormatter = new Intl.NumberFormat('en-US');
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

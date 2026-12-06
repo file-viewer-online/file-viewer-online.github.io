@@ -1,12 +1,12 @@
 {
-  "name": "DropView — 本地多格式文件阅读器",
-  "short_name": "DropView",
-  "description": "纯前端零上传的文件阅读器：拖入即可查看 CSV、JSON、LOG、DOCX 与 Markdown。",
+  "name": "File Viewer Online",
+  "short_name": "File Viewer",
+  "description": "Open and inspect CSV, JSON, LOG, Word and Markdown files locally in your browser. Nothing is uploaded.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#F7F6F2",
-  "theme_color": "#1F5E5B",
+  "background_color": "#FFFFFF",
+  "theme_color": "#126BCF",
   "icons": [
     {
       "src": "./favicon.svg",
