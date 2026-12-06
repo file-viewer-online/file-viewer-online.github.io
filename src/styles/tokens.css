@@ -25,6 +25,8 @@
   --accent-hover: #0f5ab8;
   --accent-soft: #eaf2fd;
   --accent-ring: rgba(18, 107, 207, 0.2);
+  --hero-grid: rgba(15, 36, 68, 0.065);
+  --dropzone-hover-bg: #eaf2fd;
 
   /* Format badges */
   --fmt-csv-bg: #e6f4ec;
@@ -101,6 +103,8 @@
   --accent-hover: #6aadff;
   --accent-soft: rgba(76, 154, 255, 0.14);
   --accent-ring: rgba(76, 154, 255, 0.28);
+  --hero-grid: rgba(236, 238, 242, 0.045);
+  --dropzone-hover-bg: #192434;
 
   --fmt-csv-bg: rgba(52, 211, 153, 0.14);
   --fmt-csv-fg: #6ee7b7;

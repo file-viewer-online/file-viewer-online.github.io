@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fvo-v2';
+const CACHE_NAME = 'fvo-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
