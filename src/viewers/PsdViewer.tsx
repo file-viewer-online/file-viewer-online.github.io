@@ -201,6 +201,15 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
   const hasFullLayerPixelsRef = useRef(false);
   const bufferRef = useRef<ArrayBuffer | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const previewUrlRef = useRef('');
+
+  const replacePreviewUrl = (nextUrl: string) => {
+    if (previewUrlRef.current && previewUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    previewUrlRef.current = nextUrl;
+    setPreviewUrl(nextUrl);
+  };
 
   const ensureFullLayerPixels = async (): Promise<boolean> => {
     if (hasFullLayerPixelsRef.current || !bufferRef.current) return true;
@@ -221,10 +230,9 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
 
   useEffect(() => {
     let cancelled = false;
-    let urlToRevoke = '';
     setLoading(true);
     setError(null);
-    setPreviewUrl('');
+    replacePreviewUrl('');
     setPreviewBlob(null);
     setLayers([]);
     setHiddenIds(new Set());
@@ -296,9 +304,9 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
       });
       if (cancelled) return;
 
-      urlToRevoke = URL.createObjectURL(blob);
+      const nextUrl = URL.createObjectURL(blob);
       setPreviewBlob(blob);
-      setPreviewUrl(urlToRevoke);
+      replacePreviewUrl(nextUrl);
       setLoading(false);
     })().catch((err) => {
       if (cancelled) return;
@@ -308,7 +316,10 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
 
     return () => {
       cancelled = true;
-      if (urlToRevoke) URL.revokeObjectURL(urlToRevoke);
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = '';
+      }
     };
   }, [tab.id, tab.buffer, tab.blob, tab.size]);
 
@@ -327,7 +338,6 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
     if (!psd || loading) return;
 
     let cancelled = false;
-    let createdUrl = '';
 
     (async () => {
       let canvas: HTMLCanvasElement | undefined;
@@ -360,12 +370,9 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
       );
       if (!blob || cancelled) return;
 
-      createdUrl = URL.createObjectURL(blob);
+      const createdUrl = URL.createObjectURL(blob);
       setPreviewBlob(blob);
-      setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return createdUrl;
-      });
+      replacePreviewUrl(createdUrl);
     })();
 
     return () => {

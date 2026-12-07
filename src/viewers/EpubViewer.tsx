@@ -241,6 +241,7 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
   const chapterObjectUrlsRef = useRef<string[]>([]);
   const appearanceRef = useRef<HTMLDivElement>(null);
   const bookKeyRef = useRef('');
+  const bookGenRef = useRef(0);
 
   const updatePref = useCallback(<K extends keyof ReaderPrefs>(key: K, val: ReaderPrefs[K]) => {
     setPrefs((prev) => {
@@ -283,6 +284,7 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
   useEffect(() => {
     let cancelled = false;
     let parsedInstance: ParsedEbook | null = null;
+    bookGenRef.current += 1;
     bookKeyRef.current = `${tab.name}:${tab.size}`;
 
     // Revoke previous chapter object URLs
@@ -326,6 +328,7 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
 
     return () => {
       cancelled = true;
+      bookGenRef.current += 1;
       parsedInstance?.destroy?.();
       chapterObjectUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
       chapterObjectUrlsRef.current = [];
@@ -338,9 +341,14 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
       if (idx < 0 || idx >= book.chapters.length) return;
       if (loadedRef.current[idx] !== undefined || inFlightRef.current.has(idx)) return;
 
+      const gen = bookGenRef.current;
       inFlightRef.current.add(idx);
       try {
         const res: LoadedEbookChapter = await book.loadChapterHtml(idx);
+        if (bookGenRef.current !== gen) {
+          res.objectUrls.forEach((u) => URL.revokeObjectURL(u));
+          return;
+        }
         if (res.objectUrls.length > 0) {
           chapterObjectUrlsRef.current.push(...res.objectUrls);
         }
@@ -351,11 +359,14 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
           setChapterTitles((prev) => (prev[idx] ? prev : { ...prev, [idx]: discovered }));
         }
       } catch {
+        if (bookGenRef.current !== gen) return;
         const fallback = '<p>Unable to load this section.</p>';
         loadedRef.current = { ...loadedRef.current, [idx]: fallback };
         setLoadedHtml((prev) => ({ ...prev, [idx]: fallback }));
       } finally {
-        inFlightRef.current.delete(idx);
+        if (bookGenRef.current === gen) {
+          inFlightRef.current.delete(idx);
+        }
       }
     },
     [book]

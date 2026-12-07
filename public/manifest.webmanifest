@@ -1,7 +1,7 @@
 {
   "name": "File Viewer Online",
   "short_name": "File Viewer",
-  "description": "Open and inspect spreadsheets, Parquet, SQLite, PDF, Office docs, EPUB, XMind, Jupyter notebooks, PSD, camera RAW, 3D models, fonts, HAR, media, code and archives locally in your browser. Nothing is uploaded.",
+  "description": "Open and inspect spreadsheets, Parquet, SQLite, PDF, Office docs, EPUB/MOBI/AZW3/FB2 ebooks, XMind, Jupyter notebooks, PSD, camera RAW, 3D models, fonts, HAR, media, code and archives locally in your browser. Nothing is uploaded.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
