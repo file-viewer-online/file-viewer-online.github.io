@@ -10,6 +10,8 @@ import {
   FlipVertical2,
   Info,
   Maximize2,
+  PanelRightClose,
+  PanelRightOpen,
   Pipette,
   RotateCw,
   ZoomIn,
@@ -884,9 +886,34 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
             )}
           </div>
 
+          {!showInfo && (
+            <button
+              type="button"
+              className="dv-sidebar-edge-btn is-right"
+              onClick={() => setShowInfo(true)}
+              aria-label="Show image inspector"
+              title="Show inspector (I)"
+            >
+              <PanelRightOpen size={15} />
+            </button>
+          )}
+
           {showInfo && (
             <aside className="dv-img-inspector" aria-label="Image inspector">
-              <div className="dv-toc-title">RGB Histogram</div>
+              <div className="dv-sidebar-head-row">
+                <div className="dv-toc-title" style={{ margin: 0 }}>
+                  RGB Histogram
+                </div>
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--icon dv-btn--ghost"
+                  onClick={() => setShowInfo(false)}
+                  aria-label="Hide image inspector"
+                  title="Hide inspector (I)"
+                >
+                  <PanelRightClose size={14} />
+                </button>
+              </div>
               <canvas
                 ref={histCanvasRef}
                 width={220}

@@ -8,6 +8,8 @@ import {
   Folder,
   Layers,
   Maximize2,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
   Search,
   X,
@@ -603,11 +605,33 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
       )}
 
       <div className="dv-psd-layout">
+        {!showLayers && layers.length > 0 && (
+          <button
+            type="button"
+            className="dv-sidebar-edge-btn is-left"
+            onClick={() => setShowLayers(true)}
+            aria-label="Show Photoshop layers"
+            title="Show layers"
+          >
+            <PanelLeftOpen size={15} />
+          </button>
+        )}
         {showLayers && layers.length > 0 && (
           <aside className="dv-psd-sidebar" aria-label="Photoshop layers">
             <div className="dv-psd-sidebar-head">
-              <div className="dv-toc-title" style={{ margin: 0 }}>
-                Layers ({layers.length})
+              <div className="dv-sidebar-head-row" style={{ marginBottom: 0 }}>
+                <div className="dv-toc-title" style={{ margin: 0 }}>
+                  Layers ({layers.length})
+                </div>
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--icon dv-btn--ghost"
+                  onClick={() => setShowLayers(false)}
+                  aria-label="Hide Photoshop layers"
+                  title="Hide layers"
+                >
+                  <PanelLeftClose size={14} />
+                </button>
               </div>
               <div className="dv-psd-search">
                 <Search size={12} />

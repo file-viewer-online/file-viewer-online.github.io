@@ -9,6 +9,8 @@ import {
   EyeOff,
   Grid,
   Layers,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pause,
   Play,
   RotateCcw,
@@ -823,24 +825,46 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       )}
 
       <div className="dv-3d-main">
+        {!showParts && parts.length > 0 && (
+          <button
+            type="button"
+            className="dv-sidebar-edge-btn is-left"
+            onClick={() => setShowParts(true)}
+            aria-label="Show model parts"
+            title="Show parts"
+          >
+            <PanelLeftOpen size={15} />
+          </button>
+        )}
         {showParts && parts.length > 0 && (
           <aside className="dv-3d-sidebar" aria-label="Model parts">
             <div className="dv-3d-sidebar-head">
               <span className="dv-toc-title" style={{ margin: 0 }}>
                 Parts ({parts.length})
               </span>
-              {(soloPartId !== null || hiddenPartIds.size > 0) && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {(soloPartId !== null || hiddenPartIds.size > 0) && (
+                  <button
+                    type="button"
+                    className="dv-json-mini-btn"
+                    onClick={() => {
+                      setSoloPartId(null);
+                      setHiddenPartIds(new Set());
+                    }}
+                  >
+                    Show all
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="dv-json-mini-btn"
-                  onClick={() => {
-                    setSoloPartId(null);
-                    setHiddenPartIds(new Set());
-                  }}
+                  className="dv-btn dv-btn--icon dv-btn--ghost"
+                  onClick={() => setShowParts(false)}
+                  aria-label="Hide model parts"
+                  title="Hide parts"
                 >
-                  Show all
+                  <PanelLeftClose size={14} />
                 </button>
-              )}
+              </div>
             </div>
             <div className="dv-psd-layers-list">
               {parts.map((p) => {

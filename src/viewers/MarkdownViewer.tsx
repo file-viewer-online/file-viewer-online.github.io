@@ -366,11 +366,13 @@ ${rendered.html}
       </div>
 
       <div className="dv-doc-layout">
-        {mode === 'preview' && showToc && rendered.headings.length > 0 && (
+        {mode === 'preview' && rendered.headings.length > 0 && (
           <TocSidebar
             headings={rendered.headings}
             activeId={activeHeadingId}
             onSelect={handleSelectHeading}
+            open={showToc}
+            onToggle={() => setShowToc((v) => !v)}
           />
         )}
 

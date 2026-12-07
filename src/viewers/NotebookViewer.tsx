@@ -797,11 +797,13 @@ export default function NotebookViewer({
       )}
 
       <div className="dv-doc-layout">
-        {mode === 'notebook' && showToc && renderedCells.headings.length > 0 && (
+        {mode === 'notebook' && renderedCells.headings.length > 0 && (
           <TocSidebar
             headings={renderedCells.headings}
             activeId={activeHeadingId}
             onSelect={handleSelectHeading}
+            open={showToc}
+            onToggle={() => setShowToc((v) => !v)}
           />
         )}
 

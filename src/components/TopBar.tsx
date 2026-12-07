@@ -1,4 +1,4 @@
-import { Command, FilePlus2, FileText, Moon, Sun, X } from 'lucide-react';
+import { Command, FilePlus2, FileText, Moon, PanelTopClose, Sun, X } from 'lucide-react';
 import type { OpenFileTab, ThemeMode } from '../types';
 import { FormatBadge } from './FormatBadge';
 
@@ -11,6 +11,7 @@ interface TopBarProps {
   onOpenPicker: () => void;
   onOpenPalette: () => void;
   onToggleTheme: () => void;
+  onHideHeader?: () => void;
 }
 
 export function TopBar({
@@ -22,6 +23,7 @@ export function TopBar({
   onOpenPicker,
   onOpenPalette,
   onToggleTheme,
+  onHideHeader,
 }: TopBarProps) {
   return (
     <header className="dv-topbar">
@@ -117,6 +119,18 @@ export function TopBar({
         >
           {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
         </button>
+
+        {activeTabId && onHideHeader && (
+          <button
+            type="button"
+            className="dv-btn dv-btn--icon dv-btn--ghost"
+            onClick={onHideHeader}
+            aria-label="Hide header and toolbar"
+            title="Hide header & toolbar (Shift+F)"
+          >
+            <PanelTopClose size={15} />
+          </button>
+        )}
       </div>
     </header>
   );

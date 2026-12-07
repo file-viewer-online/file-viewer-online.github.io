@@ -30,6 +30,7 @@ interface CommandPaletteProps {
   tabs: OpenFileTab[];
   activeTab: OpenFileTab | null;
   theme: ThemeMode;
+  headerHidden?: boolean;
   onClose: () => void;
   onSelectTab: (id: string | null) => void;
   onCloseTab: (id: string) => void;
@@ -39,6 +40,7 @@ interface CommandPaletteProps {
   onLoadSample: (id: string) => void;
   onChangeKind: (id: string, kind: FileKind) => void;
   onToggleTheme: () => void;
+  onToggleHeader?: () => void;
   onOpenShortcuts: () => void;
 }
 
@@ -48,6 +50,7 @@ export function CommandPalette({
   tabs,
   activeTab,
   theme,
+  headerHidden = false,
   onClose,
   onSelectTab,
   onCloseTab,
@@ -57,6 +60,7 @@ export function CommandPalette({
   onLoadSample,
   onChangeKind,
   onToggleTheme,
+  onToggleHeader,
   onOpenShortcuts,
 }: CommandPaletteProps) {
   const [mode, setMode] = useState<'commands' | 'url'>(initialMode);
@@ -122,6 +126,20 @@ export function CommandPalette({
         window.setTimeout(() => urlRef.current?.focus(), 10);
       },
     });
+
+    if (activeTab && onToggleHeader) {
+      list.push({
+        id: 'toggle-header',
+        label: headerHidden ? 'Show header & toolbar' : 'Hide header & toolbar (Focus mode)',
+        hint: 'Shift+F',
+        keywords: 'focus fullscreen header toolbar hide show zen reading',
+        icon: 'tab',
+        run: () => {
+          onToggleHeader();
+          onClose();
+        },
+      });
+    }
 
     if (activeTab) {
       if (SWITCHABLE_TEXT_KINDS.includes(activeTab.kind)) {
@@ -208,6 +226,7 @@ export function CommandPalette({
     tabs,
     activeTab,
     theme,
+    headerHidden,
     onSelectTab,
     onClose,
     onOpenPicker,
@@ -216,6 +235,7 @@ export function CommandPalette({
     onCloseAllTabs,
     onLoadSample,
     onToggleTheme,
+    onToggleHeader,
     onOpenShortcuts,
   ]);
 

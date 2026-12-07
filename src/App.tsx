@@ -9,7 +9,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, PanelTopOpen, X } from 'lucide-react';
 import { DropOverlay } from './components/DropOverlay';
 import { LandingView } from './components/LandingView';
 import { Toast } from './components/Toast';
@@ -249,6 +249,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'commands' | 'url'>('commands');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [headerHidden, setHeaderHidden] = useState(false);
   const [pendingLargeFiles, setPendingLargeFiles] = useState<PendingLargeFile[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -762,18 +763,46 @@ export default function App() {
         return;
       }
 
+      if (!isTyping && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f' && activeTabId) {
+        e.preventDefault();
+        setHeaderHidden((v) => !v);
+        return;
+      }
+
+      if (
+        e.key === 'Escape' &&
+        headerHidden &&
+        !paletteOpen &&
+        !shortcutsOpen &&
+        pendingLargeFiles.length === 0 &&
+        !isTyping
+      ) {
+        setHeaderHidden(false);
+        return;
+      }
+
       if (!isTyping && e.key === '/' && searchInputRef.current) {
         e.preventDefault();
-        searchInputRef.current.focus();
-        searchInputRef.current.select();
+        if (headerHidden) setHeaderHidden(false);
+        window.requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        });
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [triggerFilePicker, tabs, activeTabId]);
+  }, [triggerFilePicker, tabs, activeTabId, headerHidden, paletteOpen, shortcutsOpen, pendingLargeFiles.length]);
+
+  useEffect(() => {
+    if (!activeTabId && headerHidden) {
+      setHeaderHidden(false);
+    }
+  }, [activeTabId, headerHidden]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  const isFocusMode = headerHidden && activeTab !== null;
 
   const renderViewer = (tab: OpenFileTab) => {
     const props: ViewerProps = {
@@ -835,7 +864,7 @@ export default function App() {
   };
 
   return (
-    <div className="dv-app">
+    <div className={`dv-app ${isFocusMode ? 'is-header-hidden' : ''}`}>
       <label htmlFor="fvo-file-input" className="sr-only">
         Choose local files to open
       </label>
@@ -866,7 +895,21 @@ export default function App() {
           setPaletteOpen(true);
         }}
         onToggleTheme={toggleTheme}
+        onHideHeader={() => setHeaderHidden(true)}
       />
+
+      {isFocusMode && (
+        <button
+          type="button"
+          className="dv-focus-restore-btn"
+          onClick={() => setHeaderHidden(false)}
+          aria-label="Show header and toolbar"
+          title="Show header & toolbar (Esc)"
+        >
+          <PanelTopOpen size={15} />
+          <span className="dv-btn-label-hide-sm">Show bar</span>
+        </button>
+      )}
 
       <div className="dv-main">
         {!activeTab ? (
@@ -970,6 +1013,7 @@ export default function App() {
             tabs={tabs}
             activeTab={activeTab}
             theme={theme}
+            headerHidden={headerHidden}
             onClose={() => setPaletteOpen(false)}
             onSelectTab={setActiveTabId}
             onCloseTab={handleCloseTab}
@@ -979,6 +1023,7 @@ export default function App() {
             onLoadSample={(id) => void handleLoadSample(id)}
             onChangeKind={handleChangeKind}
             onToggleTheme={toggleTheme}
+            onToggleHeader={() => setHeaderHidden((v) => !v)}
             onOpenShortcuts={() => setShortcutsOpen(true)}
           />
         </Suspense>

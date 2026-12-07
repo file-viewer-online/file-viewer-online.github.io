@@ -8,9 +8,10 @@ import {
   ExternalLink,
   List,
   Maximize2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Printer,
   RotateCw,
-  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -960,6 +961,17 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
         </div>
       ) : (
         <div className="dv-pdf-body">
+          {!sidebarOpen && hasSidebarContent && (
+            <button
+              type="button"
+              className="dv-sidebar-edge-btn is-left"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Show PDF contents"
+              title="Show contents"
+            >
+              <PanelLeftOpen size={15} />
+            </button>
+          )}
           {sidebarOpen && hasSidebarContent && (
             <>
               <div
@@ -997,10 +1009,11 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
                   <button
                     type="button"
                     className="dv-btn dv-btn--icon dv-btn--ghost"
-                    aria-label="Close contents"
+                    aria-label="Hide contents"
+                    title="Hide contents"
                     onClick={() => setSidebarOpen(false)}
                   >
-                    <X size={14} />
+                    <PanelLeftClose size={14} />
                   </button>
                 </div>
 

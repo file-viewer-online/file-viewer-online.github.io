@@ -367,11 +367,13 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
       )}
 
       <div className="dv-doc-layout">
-        {!isLegacyDoc && mode === 'reader' && showToc && headings.length > 0 && (
+        {!isLegacyDoc && mode === 'reader' && headings.length > 0 && (
           <TocSidebar
             headings={headings}
             activeId={activeHeadingId}
             onSelect={handleSelectHeading}
+            open={showToc}
+            onToggle={() => setShowToc((v) => !v)}
           />
         )}
 

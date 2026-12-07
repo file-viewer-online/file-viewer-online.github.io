@@ -508,11 +508,14 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
       )}
 
       <div className="dv-doc-layout">
-        {showOutline && outlineHeadings.length > 0 && (
+        {outlineHeadings.length > 0 && (
           <TocSidebar
             headings={outlineHeadings}
             activeId={activeSlideId}
             onSelect={handleSelectSlide}
+            open={showOutline}
+            onToggle={() => setShowOutline((v) => !v)}
+            title="Slides"
           />
         )}
 

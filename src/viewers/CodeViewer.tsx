@@ -11,6 +11,8 @@ import {
   Eye,
   Image as ImageIcon,
   ListTree,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   WrapText,
   X,
@@ -524,9 +526,31 @@ export default function CodeViewer({
       </div>
 
       <div className="dv-code-main">
+        {showSourcePane && !showOutline && symbols.length > 0 && (
+          <button
+            type="button"
+            className="dv-sidebar-edge-btn is-left"
+            onClick={() => setShowOutline(true)}
+            aria-label="Show symbol outline"
+            title="Show symbols"
+          >
+            <PanelLeftOpen size={15} />
+          </button>
+        )}
         {showSourcePane && showOutline && symbols.length > 0 && (
           <aside className="dv-code-outline" aria-label="Symbol outline">
-            <div className="dv-toc-title">Symbols ({symbols.length})</div>
+            <div className="dv-sidebar-head-row">
+              <div className="dv-toc-title">Symbols ({symbols.length})</div>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon dv-btn--ghost"
+                onClick={() => setShowOutline(false)}
+                aria-label="Hide symbol outline"
+                title="Hide symbols"
+              >
+                <PanelLeftClose size={14} />
+              </button>
+            </div>
             <div className="dv-psd-layers-list">
               {symbols.map((sym, idx) => (
                 <button

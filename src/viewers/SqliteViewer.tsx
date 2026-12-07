@@ -8,6 +8,8 @@ import {
   Copy,
   Database,
   Download,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   Search,
   Table2,
@@ -82,6 +84,9 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
   const [queryHistory, setQueryHistory] = useState<string[]>([]);
   const [execTimeMs, setExecTimeMs] = useState<number | null>(null);
   const [showSchema, setShowSchema] = useState(false);
+  const [showTables, setShowTables] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 900 : true
+  );
   const [filterQuery, setFilterQuery] = useState('');
   const [sortColIdx, setSortColIdx] = useState<number | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
@@ -321,6 +326,17 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
     <div className="dv-sql-wrap">
       <div className="dv-toolbar">
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 220 }}>
+          <button
+            type="button"
+            className={`dv-btn ${showTables ? 'is-active' : ''}`}
+            onClick={() => setShowTables((v) => !v)}
+            title="Toggle database tables"
+            aria-label="Toggle database tables"
+            aria-expanded={showTables}
+          >
+            <Table2 size={13} />
+            <span className="dv-btn-label-hide-sm">Tables</span>
+          </button>
           <div className="dv-sql-query-box">
             <input
               type="text"
@@ -474,31 +490,55 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
       )}
 
       <div className="dv-sql-layout">
-        <aside className="dv-sql-sidebar" aria-label="Database tables">
-          <div className="dv-toc-title">Tables &amp; Views</div>
-          {tables.length === 0 ? (
-            <div style={{ padding: '6px 8px', fontSize: 12, color: 'var(--text-muted)' }}>
-              No tables
+        {!showTables && (
+          <button
+            type="button"
+            className="dv-sidebar-edge-btn is-left"
+            onClick={() => setShowTables(true)}
+            aria-label="Show database tables"
+            title="Show tables"
+          >
+            <PanelLeftOpen size={15} />
+          </button>
+        )}
+        {showTables && (
+          <aside className="dv-sql-sidebar" aria-label="Database tables">
+            <div className="dv-sidebar-head-row">
+              <div className="dv-toc-title">Tables &amp; Views</div>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon dv-btn--ghost"
+                onClick={() => setShowTables(false)}
+                aria-label="Hide database tables"
+                title="Hide tables"
+              >
+                <PanelLeftClose size={14} />
+              </button>
             </div>
-          ) : (
-            <ul className="dv-toc-list">
-              {tables.map((t) => (
-                <li key={t.name}>
-                  <button
-                    type="button"
-                    className={`dv-toc-link dv-sql-table-btn ${activeTable === t.name ? 'is-active' : ''}`}
-                    onClick={() => selectTable(t.name)}
-                    title={t.name}
-                  >
-                    <Table2 size={12} />
-                    <span className="dv-sql-table-name">{t.name}</span>
-                    <span className="dv-sql-table-cnt">{formatNumber(t.rowCount)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </aside>
+            {tables.length === 0 ? (
+              <div style={{ padding: '6px 8px', fontSize: 12, color: 'var(--text-muted)' }}>
+                No tables
+              </div>
+            ) : (
+              <ul className="dv-toc-list">
+                {tables.map((t) => (
+                  <li key={t.name}>
+                    <button
+                      type="button"
+                      className={`dv-toc-link dv-sql-table-btn ${activeTable === t.name ? 'is-active' : ''}`}
+                      onClick={() => selectTable(t.name)}
+                      title={t.name}
+                    >
+                      <Table2 size={12} />
+                      <span className="dv-sql-table-name">{t.name}</span>
+                      <span className="dv-sql-table-cnt">{formatNumber(t.rowCount)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </aside>
+        )}
 
         <div className="dv-sql-grid-wrap">
           {loading ? (

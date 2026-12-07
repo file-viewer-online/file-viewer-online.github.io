@@ -8,6 +8,8 @@ import {
   ChevronLeft,
   ChevronRight,
   List,
+  PanelLeftClose,
+  PanelLeftOpen,
   Printer,
   Search,
   Type,
@@ -948,6 +950,17 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
       )}
 
       <div className="dv-doc-layout dv-ebook-layout">
+        {!showToc && book && book.toc.length > 0 && (
+          <button
+            type="button"
+            className="dv-sidebar-edge-btn is-left"
+            onClick={() => setShowToc(true)}
+            aria-label="Show book contents"
+            title="Show contents"
+          >
+            <PanelLeftOpen size={15} />
+          </button>
+        )}
         {showToc && book && book.toc.length > 0 && (
           <>
             <div
@@ -970,10 +983,11 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
                 <button
                   type="button"
                   className="dv-btn dv-btn--icon dv-btn--ghost"
-                  aria-label="Close contents"
+                  aria-label="Hide contents"
+                  title="Hide contents"
                   onClick={() => setShowToc(false)}
                 >
-                  <X size={14} />
+                  <PanelLeftClose size={14} />
                 </button>
               </div>
               <nav className="dv-ebook-toc-scroll">
