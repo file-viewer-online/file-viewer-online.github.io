@@ -1,13 +1,16 @@
 import '../styles/viewer-chrome.css';
 import '../styles/media.css';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   ExternalLink,
+  List,
   Maximize2,
   Printer,
   RotateCw,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -19,6 +22,178 @@ import { downloadBlob } from '../utils/clipboard';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 
 type PdfRenderMode = 'canvas' | 'native';
+type PdfSidebarTab = 'outline' | 'pages';
+
+interface PdfOutlineNode {
+  id: string;
+  title: string;
+  pageNumber: number | null;
+  url: string | null;
+  children: PdfOutlineNode[];
+}
+
+interface RawOutlineItem {
+  title: string;
+  dest?: string | unknown[] | null;
+  url?: string | null;
+  items?: RawOutlineItem[];
+}
+
+async function resolveDestPage(
+  pdf: PDFDocumentProxy,
+  dest: string | unknown[] | null | undefined
+): Promise<number | null> {
+  if (!dest) return null;
+  try {
+    const resolved = typeof dest === 'string' ? await pdf.getDestination(dest) : dest;
+    if (!Array.isArray(resolved) || resolved.length === 0) return null;
+    const ref = resolved[0];
+    if (typeof ref === 'number') {
+      return ref + 1;
+    }
+    if (ref && typeof ref === 'object') {
+      const idx = await pdf.getPageIndex(ref as Parameters<PDFDocumentProxy['getPageIndex']>[0]);
+      return idx + 1;
+    }
+  } catch {
+    // Unresolvable destination
+  }
+  return null;
+}
+
+async function buildPdfOutlineTree(
+  pdf: PDFDocumentProxy,
+  rawItems: RawOutlineItem[],
+  prefix = 'o',
+  depth = 0
+): Promise<PdfOutlineNode[]> {
+  if (depth > 6 || rawItems.length === 0) return [];
+  const out: PdfOutlineNode[] = [];
+  for (let i = 0; i < rawItems.length; i += 1) {
+    const item = rawItems[i];
+    const title = (item.title ?? '').trim() || `Section ${i + 1}`;
+    const pageNumber = await resolveDestPage(pdf, item.dest);
+    const children = item.items?.length
+      ? await buildPdfOutlineTree(pdf, item.items, `${prefix}-${i}`, depth + 1)
+      : [];
+    out.push({
+      id: `${prefix}-${i}`,
+      title,
+      pageNumber,
+      url: typeof item.url === 'string' ? item.url : null,
+      children,
+    });
+  }
+  return out;
+}
+
+function findActiveOutlineId(nodes: PdfOutlineNode[], currentPage: number): string | null {
+  let bestId: string | null = null;
+  let bestPage = -1;
+  const walk = (list: PdfOutlineNode[]) => {
+    for (const node of list) {
+      if (node.pageNumber !== null && node.pageNumber <= currentPage && node.pageNumber >= bestPage) {
+        bestPage = node.pageNumber;
+        bestId = node.id;
+      }
+      if (node.children.length > 0) walk(node.children);
+    }
+  };
+  walk(nodes);
+  return bestId;
+}
+
+interface PdfThumbProps {
+  pdf: PDFDocumentProxy;
+  pageNumber: number;
+  active: boolean;
+  defaultRatio: number;
+  scrollRoot: HTMLElement | null;
+  onSelect: (pageNumber: number) => void;
+}
+
+function PdfThumb({
+  pdf,
+  pageNumber,
+  active,
+  defaultRatio,
+  scrollRoot,
+  onSelect,
+}: PdfThumbProps) {
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [inView, setInView] = useState(pageNumber <= 6);
+  const [rendered, setRendered] = useState(false);
+
+  const thumbW = 148;
+  const thumbH = Math.max(80, Math.min(240, Math.round(thumbW * defaultRatio)));
+
+  useEffect(() => {
+    const el = btnRef.current;
+    if (!el || !scrollRoot) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setInView(true);
+          obs.disconnect();
+        }
+      },
+      { root: scrollRoot, rootMargin: '280px 0px' }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [scrollRoot]);
+
+  useEffect(() => {
+    if (!inView || rendered) return;
+    let cancelled = false;
+    let task: RenderTask | null = null;
+
+    (async () => {
+      const page = await pdf.getPage(pageNumber);
+      if (cancelled) return;
+      const vp1 = page.getViewport({ scale: 1 });
+      const scale = (thumbW * Math.min(window.devicePixelRatio || 1, 1.5)) / Math.max(1, vp1.width);
+      const vp = page.getViewport({ scale });
+      const canvas = canvasRef.current;
+      if (!canvas || cancelled) return;
+      canvas.width = Math.max(1, Math.floor(vp.width));
+      canvas.height = Math.max(1, Math.floor(vp.height));
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      task = page.render({ canvasContext: ctx, canvas, viewport: vp });
+      await task.promise;
+      if (!cancelled) setRendered(true);
+    })().catch(() => {});
+
+    return () => {
+      cancelled = true;
+      try {
+        task?.cancel();
+      } catch {
+        // Ignore cancel errors
+      }
+    };
+  }, [inView, rendered, pdf, pageNumber]);
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      className={`dv-pdf-thumb ${active ? 'is-active' : ''}`}
+      onClick={() => onSelect(pageNumber)}
+      aria-label={`Jump to page ${pageNumber}`}
+      aria-current={active ? 'page' : undefined}
+    >
+      <span className="dv-pdf-thumb-frame" style={{ width: thumbW, height: thumbH }}>
+        <canvas ref={canvasRef} className="dv-pdf-thumb-canvas" />
+      </span>
+      <span className="dv-pdf-thumb-label">{pageNumber}</span>
+    </button>
+  );
+}
 
 function detectMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -182,6 +357,12 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
   const [livePinchScale, setLivePinchScale] = useState(1);
   const [pinchOrigin, setPinchOrigin] = useState<{ x: number; y: number }>({ x: 50, y: 0 });
 
+  const [outline, setOutline] = useState<PdfOutlineNode[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<PdfSidebarTab>('outline');
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [sidebarScrollEl, setSidebarScrollEl] = useState<HTMLDivElement | null>(null);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const visibilityMapRef = useRef<Map<number, number>>(new Map());
@@ -230,6 +411,9 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
     setPageInput('1');
     setZoom(1);
     setRotation(0);
+    setOutline([]);
+    setSidebarOpen(false);
+    setCollapsedIds(new Set());
     visibilityMapRef.current.clear();
 
     (async () => {
@@ -259,6 +443,28 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
       setNumPages(doc.numPages);
       setPdfDoc(doc);
       setLoading(false);
+
+      // Parse embedded bookmarks asynchronously after first page is ready
+      try {
+        const rawOutline = (await doc.getOutline()) as RawOutlineItem[] | null;
+        if (!cancelled && rawOutline && rawOutline.length > 0) {
+          const parsedOutline = await buildPdfOutlineTree(doc, rawOutline);
+          if (!cancelled && parsedOutline.length > 0) {
+            setOutline(parsedOutline);
+            setSidebarTab('outline');
+            // Auto-open quietly on wide desktop screens only; mobile stays full-width
+            if (window.innerWidth > 1080) {
+              setSidebarOpen(true);
+            }
+          } else if (!cancelled) {
+            setSidebarTab('pages');
+          }
+        } else if (!cancelled) {
+          setSidebarTab('pages');
+        }
+      } catch {
+        if (!cancelled) setSidebarTab('pages');
+      }
     })().catch((err) => {
       if (cancelled) return;
       setError(err instanceof Error ? err.message : 'Unable to parse PDF document');
@@ -459,6 +665,94 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
     [numPages]
   );
 
+  const activeOutlineId = useMemo(
+    () => (outline.length > 0 ? findActiveOutlineId(outline, currentPage) : null),
+    [outline, currentPage]
+  );
+
+  const hasSidebarContent = outline.length > 0 || numPages > 1;
+
+  const toggleOutlineCollapse = (id: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectNavPage = useCallback(
+    (pageNumber: number) => {
+      jumpToPage(pageNumber);
+      if (window.innerWidth <= 900) {
+        setSidebarOpen(false);
+      }
+    },
+    [jumpToPage]
+  );
+
+  const renderOutlineItems = (nodes: PdfOutlineNode[], depth = 0) => (
+    <ul className="dv-pdf-outline-list">
+      {nodes.map((node) => {
+        const hasKids = node.children.length > 0;
+        const isCollapsed = collapsedIds.has(node.id);
+        const isActive = node.id === activeOutlineId;
+        const indent = Math.min(depth, 4) * 14;
+
+        return (
+          <li key={node.id}>
+            <div
+              className={`dv-pdf-outline-row ${isActive ? 'is-active' : ''}`}
+              style={{ paddingLeft: 8 + indent }}
+            >
+              {hasKids ? (
+                <button
+                  type="button"
+                  className="dv-pdf-outline-chevron"
+                  aria-label={isCollapsed ? 'Expand section' : 'Collapse section'}
+                  onClick={() => toggleOutlineCollapse(node.id)}
+                >
+                  {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                </button>
+              ) : (
+                <span className="dv-pdf-outline-spacer" aria-hidden="true" />
+              )}
+
+              {node.url && node.pageNumber === null ? (
+                <a
+                  href={node.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="dv-pdf-outline-btn"
+                  title={node.title}
+                >
+                  <span className="dv-pdf-outline-label">{node.title}</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="dv-pdf-outline-btn"
+                  title={node.title}
+                  onClick={() => {
+                    if (node.pageNumber !== null) {
+                      handleSelectNavPage(node.pageNumber);
+                    }
+                  }}
+                >
+                  <span className="dv-pdf-outline-label">{node.title}</span>
+                  {node.pageNumber !== null && (
+                    <span className="dv-pdf-outline-pg">{node.pageNumber}</span>
+                  )}
+                </button>
+              )}
+            </div>
+            {hasKids && !isCollapsed && renderOutlineItems(node.children, depth + 1)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
     <div className="dv-pdf-wrap">
       <div className="dv-toolbar">
@@ -491,6 +785,25 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
 
           {renderMode === 'canvas' && numPages > 0 && (
             <>
+              {hasSidebarContent && (
+                <>
+                  <button
+                    type="button"
+                    className={`dv-btn ${sidebarOpen ? 'is-active' : ''}`}
+                    onClick={() => setSidebarOpen((v) => !v)}
+                    title={outline.length > 0 ? 'Document contents & pages' : 'Page thumbnails'}
+                    aria-label="Toggle PDF contents sidebar"
+                    aria-expanded={sidebarOpen}
+                  >
+                    <List size={14} />
+                    <span className="dv-btn-label-hide-sm">
+                      {outline.length > 0 ? 'Contents' : 'Pages'}
+                    </span>
+                  </button>
+                  <span className="dv-divider-v" aria-hidden="true" />
+                </>
+              )}
+
               <button
                 type="button"
                 className="dv-btn dv-btn--icon"
@@ -646,51 +959,121 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
           </div>
         </div>
       ) : (
-        <div className="dv-pdf-scroll" ref={setScrollNode}>
-          <div
-            className="dv-pdf-pages"
-            style={
-              livePinchScale !== 1
-                ? {
-                    transform: `scale(${livePinchScale})`,
-                    transformOrigin: `${pinchOrigin.x}% ${pinchOrigin.y}px`,
-                    willChange: 'transform',
-                  }
-                : undefined
-            }
-          >
-            {pdfDoc &&
-              pageNumbers.map((pg) => (
-                <PdfPageCanvas
-                  key={`${tab.id}-${pg}`}
-                  pdf={pdfDoc}
-                  pageNumber={pg}
-                  baseWidth={containerWidth}
-                  defaultRatio={defaultRatio}
-                  zoom={zoom}
-                  rotation={rotation}
-                  scrollRoot={scrollEl}
-                  onVisibleRatio={handleVisibleRatio}
-                />
-              ))}
-          </div>
+        <div className="dv-pdf-body">
+          {sidebarOpen && hasSidebarContent && (
+            <>
+              <div
+                className="dv-pdf-sidebar-backdrop"
+                onClick={() => setSidebarOpen(false)}
+                aria-hidden="true"
+              />
+              <aside className="dv-pdf-sidebar" aria-label="PDF navigation">
+                <div className="dv-pdf-sidebar-head">
+                  {outline.length > 0 ? (
+                    <div className="dv-segmented" role="tablist" aria-label="Navigation view">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={sidebarTab === 'outline'}
+                        className={`dv-segmented-btn ${sidebarTab === 'outline' ? 'is-active' : ''}`}
+                        onClick={() => setSidebarTab('outline')}
+                      >
+                        Outline
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={sidebarTab === 'pages'}
+                        className={`dv-segmented-btn ${sidebarTab === 'pages' ? 'is-active' : ''}`}
+                        onClick={() => setSidebarTab('pages')}
+                      >
+                        Pages
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="dv-pdf-sidebar-title">Pages ({formatNumber(numPages)})</span>
+                  )}
 
-          {numPages > 1 && (
-            <div className="dv-pdf-float-pill" aria-live="polite">
-              <span>
-                {currentPage} / {numPages}
-              </span>
-              {zoom !== 1 && (
-                <button
-                  type="button"
-                  className="dv-pdf-float-reset"
-                  onClick={() => setZoom(1)}
-                >
-                  Fit
-                </button>
-              )}
-            </div>
+                  <button
+                    type="button"
+                    className="dv-btn dv-btn--icon dv-btn--ghost"
+                    aria-label="Close contents"
+                    onClick={() => setSidebarOpen(false)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                <div className="dv-pdf-sidebar-scroll" ref={setSidebarScrollEl}>
+                  {sidebarTab === 'outline' && outline.length > 0 ? (
+                    renderOutlineItems(outline, 0)
+                  ) : (
+                    <div className="dv-pdf-thumb-grid">
+                      {pdfDoc &&
+                        pageNumbers.map((pg) => (
+                          <PdfThumb
+                            key={`thumb-${tab.id}-${pg}`}
+                            pdf={pdfDoc}
+                            pageNumber={pg}
+                            active={pg === currentPage}
+                            defaultRatio={defaultRatio}
+                            scrollRoot={sidebarScrollEl}
+                            onSelect={handleSelectNavPage}
+                          />
+                        ))}
+                    </div>
+                  )}
+                </div>
+              </aside>
+            </>
           )}
+
+          <div className="dv-pdf-scroll" ref={setScrollNode}>
+            <div
+              className="dv-pdf-pages"
+              style={
+                livePinchScale !== 1
+                  ? {
+                      transform: `scale(${livePinchScale})`,
+                      transformOrigin: `${pinchOrigin.x}% ${pinchOrigin.y}px`,
+                      willChange: 'transform',
+                    }
+                  : undefined
+              }
+            >
+              {pdfDoc &&
+                pageNumbers.map((pg) => (
+                  <PdfPageCanvas
+                    key={`${tab.id}-${pg}`}
+                    pdf={pdfDoc}
+                    pageNumber={pg}
+                    baseWidth={containerWidth}
+                    defaultRatio={defaultRatio}
+                    zoom={zoom}
+                    rotation={rotation}
+                    scrollRoot={scrollEl}
+                    onVisibleRatio={handleVisibleRatio}
+                  />
+                ))}
+            </div>
+
+            {numPages > 1 && (
+              <div className="dv-pdf-float-pill" aria-live="polite">
+                <span>
+                  {currentPage} / {numPages}
+                </span>
+                {zoom !== 1 && (
+                  <button
+                    type="button"
+                    className="dv-pdf-float-reset"
+                    onClick={() => setZoom(1)}
+                  >
+                    Fit
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
