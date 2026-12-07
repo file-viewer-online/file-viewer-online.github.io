@@ -425,6 +425,13 @@ function hasSupportedBinaryMagic(bytes: Uint8Array, ext: string): boolean {
     }
   }
 
+  // Kindle / Mobipocket PalmDB e-books (.mobi, .azw, .azw3, .kf8, .prc)
+  const pdbType = asciiAt(bytes, 60, 8);
+  if (pdbType === 'BOOKMOBI' || pdbType === 'TEXtREAd') return true;
+  if (ext === 'mobi' || ext === 'azw' || ext === 'azw3' || ext === 'kf8' || ext === 'prc') {
+    return true;
+  }
+
   // 3D binary formats: glTF (.glb), binary FBX, PLY, binary STL
   if (asciiAt(bytes, 0, 4) === 'glTF') return true;
   if (asciiAt(bytes, 0, 18) === 'Kaydara FBX Binary') return true;
@@ -518,10 +525,13 @@ export function validateFileHeader(name: string, headBytes: Uint8Array): FileVal
     return { status: 'block', reason: 'WebAssembly (.wasm) binaries are not supported.' };
   }
   if (matchBytesAt(headBytes, 0, [0x4d, 0x5a])) {
-    const checkLen = Math.min(headBytes.length, 4096);
-    for (let i = 0; i < checkLen; i += 1) {
-      if (headBytes[i] === 0x00) {
-        return { status: 'block', reason: 'Windows executables (.exe/.dll) are not supported.' };
+    const pdbType = asciiAt(headBytes, 60, 8);
+    if (pdbType !== 'BOOKMOBI' && pdbType !== 'TEXtREAd') {
+      const checkLen = Math.min(headBytes.length, 4096);
+      for (let i = 0; i < checkLen; i += 1) {
+        if (headBytes[i] === 0x00) {
+          return { status: 'block', reason: 'Windows executables (.exe/.dll) are not supported.' };
+        }
       }
     }
   }

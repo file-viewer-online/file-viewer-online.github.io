@@ -23,6 +23,12 @@ const EXT_MAP: Record<string, FileKind> = {
   ipynb: 'notebook',
   xmind: 'xmind',
   epub: 'epub',
+  mobi: 'epub',
+  azw: 'epub',
+  azw3: 'epub',
+  kf8: 'epub',
+  prc: 'epub',
+  fb2: 'epub',
 
   // Subtitles
   srt: 'subtitle',
@@ -313,6 +319,11 @@ export function sniffTextKind(text: string): FileKind {
     return 'image';
   }
 
+  // FictionBook 2 XML e-book
+  if (/^(?:<\?xml[\s\S]{0,200}?\?>\s*)?<FictionBook[\s>]/i.test(trimmedHead)) {
+    return 'epub';
+  }
+
   // RTF document
   if (trimmedHead.startsWith('{\\rtf')) {
     return 'docx';
@@ -573,6 +584,14 @@ export function getMimeType(filename: string, kind: FileKind): string {
       return 'image/tiff';
     case 'epub':
       return 'application/epub+zip';
+    case 'mobi':
+    case 'azw':
+    case 'azw3':
+    case 'kf8':
+    case 'prc':
+      return 'application/x-mobipocket-ebook';
+    case 'fb2':
+      return 'application/x-fictionbook+xml';
     case 'png':
       return 'image/png';
     case 'jpg':
@@ -678,6 +697,20 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
   }
   if (asciiAt(head, 0, 15) === 'SQLite format 3') {
     return { kind: 'sqlite', detectedEncoding: 'SQLite 3' };
+  }
+
+  // Kindle / Mobipocket PalmDB e-books (.mobi, .azw, .azw3, .kf8, .prc)
+  const pdbMagic = asciiAt(head, 60, 8);
+  if (pdbMagic === 'BOOKMOBI' || pdbMagic === 'TEXtREAd') {
+    const label =
+      ext === 'azw3' || ext === 'kf8'
+        ? 'AZW3 / KF8 Book'
+        : ext === 'azw'
+        ? 'Kindle AZW Book'
+        : ext === 'prc'
+        ? 'PRC Book'
+        : 'MOBI Book';
+    return { kind: 'epub', detectedEncoding: label };
   }
 
   // GZIP / TAR archives
@@ -862,7 +895,7 @@ export const FORMAT_META: Record<
   doc: { label: 'Word (.doc)', shortLabel: 'DOC', description: 'Legacy Word binary documents' },
   pptx: { label: 'PowerPoint (.pptx)', shortLabel: 'PPTX', description: 'PowerPoint presentations' },
   pdf: { label: 'PDF Document', shortLabel: 'PDF', description: 'Portable Document Format' },
-  epub: { label: 'EPUB E-Book', shortLabel: 'EPUB', description: 'EPUB digital books' },
+  epub: { label: 'E-Book (.epub/.mobi/.azw3/.fb2)', shortLabel: 'BOOK', description: 'EPUB, MOBI, AZW3/KF8 and FictionBook e-books' },
   markdown: { label: 'Markdown', shortLabel: 'MD', description: 'Markdown documents with math' },
   notebook: { label: 'Jupyter Notebook (.ipynb)', shortLabel: 'IPYNB', description: 'Jupyter code, markdown and outputs' },
   xmind: { label: 'XMind Map (.xmind)', shortLabel: 'XMIND', description: 'Interactive XMind mind maps & outlines' },

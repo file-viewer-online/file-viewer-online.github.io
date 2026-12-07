@@ -43,7 +43,7 @@ export function LandingView({
           </div>
           <p className="dv-dropzone-heading">Drop your file here</p>
           <p className="dv-dropzone-sub">
-            CSV, XLS/XLSX, Parquet, PDF, DOCX, PPTX, EPUB, XMind, PSD, RAW, 3D, Notebooks, Media &amp; Archives
+            CSV, XLS/XLSX, Parquet, PDF, DOCX, PPTX, EPUB/MOBI/AZW3, XMind, PSD, RAW, 3D, Notebooks, Media &amp; Archives
             <br />
             Parsed locally — executables and unsupported binaries are safely filtered out.
           </p>
@@ -112,9 +112,9 @@ export function LandingView({
             columnar Parquet tables, and interactive SQLite table &amp; query inspection.
           </li>
           <li>
-            <strong>Docs, Ebooks, Mind Maps &amp; Notebooks (.pdf, .docx, .odt, .rtf, .doc, .pptx, .epub, .xmind, .ipynb).</strong>{' '}
-            Inline PDF viewer, Reader &amp; Original Word layouts, slide decks, chaptered EPUB reader,
-            collapsible XMind trees, and Jupyter notebooks with formatted outputs.
+            <strong>Docs, Ebooks, Mind Maps &amp; Notebooks (.pdf, .docx, .odt, .rtf, .doc, .pptx, .epub, .mobi, .azw3, .fb2, .xmind, .ipynb).</strong>{' '}
+            Inline PDF viewer with outline &amp; thumbnails, Reader &amp; Original Word layouts, slide decks,
+            continuous-scroll EPUB/MOBI/AZW3/FB2 reader, collapsible XMind trees, and Jupyter notebooks.
           </li>
           <li>
             <strong>Design, Camera RAW, 3D Models &amp; Fonts (.psd, .raw, .dng, .cr2, .cr3, .nef, .arw, .tif, .3mf, .stl, .obj, .glb, .fbx, .ttf, .otf, .woff2).</strong>{' '}

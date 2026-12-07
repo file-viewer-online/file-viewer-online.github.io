@@ -32,6 +32,8 @@
         "application/msword": [".doc"],
         "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
         "application/epub+zip": [".epub"],
+        "application/x-mobipocket-ebook": [".mobi", ".azw", ".azw3", ".kf8", ".prc"],
+        "application/x-fictionbook+xml": [".fb2"],
         "application/vnd.xmind.workbook": [".xmind"],
         "application/x-ipynb+json": [".ipynb"],
         "application/json": [".json", ".jsonl", ".ndjson", ".geojson", ".har"],
