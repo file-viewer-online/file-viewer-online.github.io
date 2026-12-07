@@ -27,6 +27,7 @@ import {
   type XmindNode,
   type XmindSheet,
 } from '../utils/xmindParser';
+import { usePinchPan } from '../utils/usePinchPan';
 
 interface LayoutNode {
   node: XmindNode;
@@ -172,7 +173,6 @@ export default function XmindViewer({ tab, onNotify, searchInputRef }: ViewerPro
   const [pan, setPan] = useState({ x: 20, y: 20 });
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -523,6 +523,34 @@ export default function XmindViewer({ tab, onNotify, searchInputRef }: ViewerPro
     );
   };
 
+  const xmPinchHandlers = usePinchPan({
+    scale: zoom,
+    pan,
+    minScale: 0.25,
+    maxScale: 2.6,
+    canSingleFingerPan: true,
+    origin: 'top-left',
+    shouldIgnoreTarget: (target) =>
+      target instanceof HTMLElement && Boolean(target.closest('[data-xm-node]')),
+    onChange: (nextScale, nextPan, fromPinch) => {
+      if (fromPinch) {
+        setZoom(Number(nextScale.toFixed(2)));
+      }
+      setPan(nextPan);
+    },
+    onDoubleTap: (clientX, clientY, rect) => {
+      const targetZoom = zoom > 1.3 ? 1 : 1.7;
+      const ratio = targetZoom / zoom;
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+      setZoom(targetZoom);
+      setPan({
+        x: relX - (relX - pan.x) * ratio,
+        y: relY - (relY - pan.y) * ratio,
+      });
+    },
+  });
+
   return (
     <div className="dv-xm-wrap">
       <div className="dv-toolbar">
@@ -737,24 +765,12 @@ export default function XmindViewer({ tab, onNotify, searchInputRef }: ViewerPro
           onWheel={(e) => {
             e.preventDefault();
             const factor = e.deltaY < 0 ? 1.1 : 0.9;
-            setZoom((z) => Math.min(2.4, Math.max(0.25, Number((z * factor).toFixed(2)))));
+            setZoom((z) => Math.min(2.6, Math.max(0.25, Number((z * factor).toFixed(2)))));
           }}
-          onPointerDown={(e) => {
-            if ((e.target as HTMLElement).closest('[data-xm-node]')) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            dragRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
-          }}
-          onPointerMove={(e) => {
-            const d = dragRef.current;
-            if (!d) return;
-            setPan({ x: d.panX + (e.clientX - d.x), y: d.panY + (e.clientY - d.y) });
-          }}
-          onPointerUp={() => {
-            dragRef.current = null;
-          }}
-          onPointerCancel={() => {
-            dragRef.current = null;
-          }}
+          onPointerDown={xmPinchHandlers.onPointerDown}
+          onPointerMove={xmPinchHandlers.onPointerMove}
+          onPointerUp={xmPinchHandlers.onPointerUp}
+          onPointerCancel={xmPinchHandlers.onPointerCancel}
         >
           {layout && (
             <svg className="dv-xm-svg" width="100%" height="100%">

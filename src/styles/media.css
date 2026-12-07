@@ -5,6 +5,7 @@
   display: flex;
   flex-direction: column;
   background: var(--bg-desk);
+  position: relative;
 }
 
 .dv-pdf-stage {
@@ -18,6 +19,116 @@
   height: 100%;
   border: 0;
   background: var(--bg-desk);
+}
+
+.dv-pdf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  position: relative;
+  padding: 20px 16px max(56px, env(safe-area-inset-bottom));
+}
+
+.dv-pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin: 0 auto;
+  width: max-content;
+  min-width: 100%;
+}
+
+.dv-pdf-page {
+  position: relative;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
+  border-radius: 3px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.dv-pdf-page-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.dv-pdf-page-num {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.56);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.dv-pdf-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dv-pdf-page-input {
+  width: 44px;
+  height: 28px;
+  padding: 0 6px;
+  text-align: center;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.dv-pdf-page-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.dv-pdf-page-total {
+  white-space: nowrap;
+}
+
+.dv-pdf-float-pill {
+  position: sticky;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: fit-content;
+  margin: 14px auto 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(20, 23, 29, 0.82);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
+  z-index: 12;
+}
+
+.dv-pdf-float-reset {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 /* Image Viewer */
@@ -39,6 +150,7 @@
   padding: 20px;
   position: relative;
   user-select: none;
+  touch-action: none;
 }
 
 .dv-image-stage.is-checker {
@@ -2152,3 +2264,92 @@
   font-size: 10px;
   white-space: nowrap;
 }
+
+/* Multi-touch gesture stages */
+.dv-xm-stage,
+.dv-3d-canvas-host {
+  touch-action: none;
+}
+
+/* Mobile Viewer Ergonomics (<= 768px only; PC layout untouched) */
+@media (max-width: 768px) {
+  .dv-pdf-scroll {
+    padding: 10px 8px max(52px, env(safe-area-inset-bottom));
+  }
+
+  .dv-pdf-pages {
+    gap: 10px;
+  }
+
+  .dv-pdf-page-input {
+    font-size: 16px;
+    height: 34px;
+    width: 48px;
+  }
+
+  .dv-image-stage {
+    padding: 10px;
+  }
+
+  .dv-img-main,
+  .dv-psd-body,
+  .dv-3d-body {
+    position: relative;
+  }
+
+  .dv-img-inspector,
+  .dv-psd-sidebar,
+  .dv-3d-parts-panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 24;
+    width: min(300px, 84vw);
+    max-width: 84vw;
+    box-shadow: var(--shadow-md);
+  }
+
+  .dv-img-inspector,
+  .dv-3d-parts-panel {
+    right: 0;
+  }
+
+  .dv-psd-sidebar {
+    left: 0;
+  }
+
+  .dv-har-body,
+  .dv-sql-body {
+    flex-direction: column;
+  }
+
+  .dv-sql-sidebar {
+    width: 100%;
+    max-width: none;
+    max-height: 160px;
+    border-right: none;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+
+  .dv-har-detail {
+    width: 100%;
+    max-width: none;
+    height: 46%;
+    border-left: none;
+    border-top: 1px solid var(--border-hairline);
+  }
+
+  .dv-xm-card {
+    left: 10px;
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    max-width: none;
+  }
+
+  .dv-3d-hints {
+    font-size: 11px;
+    padding: 5px 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+

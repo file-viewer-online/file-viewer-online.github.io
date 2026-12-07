@@ -756,3 +756,97 @@
   color: var(--text-primary);
 }
 
+/* ==========================================================================
+   Mobile Touch & Viewport Ergonomics (<= 768px only; Desktop untouched)
+   ========================================================================== */
+@media (max-width: 768px) {
+  /* Single-row momentum horizontally-scrollable toolbar frees 3x vertical viewport space */
+  .dv-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px 10px;
+    gap: 8px;
+    min-height: 46px;
+  }
+
+  .dv-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dv-toolbar-group {
+    flex: 0 0 auto !important;
+    min-width: max-content !important;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .dv-toolbar .dv-btn,
+  .dv-toolbar .dv-segmented-btn,
+  .dv-toolbar .dv-select {
+    min-height: 34px;
+  }
+
+  .dv-toolbar .dv-btn--icon {
+    min-width: 34px;
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing inputs */
+  .dv-search-input,
+  .dv-cmdk-input,
+  .dv-cmdk-url-input,
+  .dv-select {
+    font-size: 16px;
+  }
+
+  .dv-search-box {
+    min-width: 156px;
+    max-width: 220px;
+    height: 34px;
+  }
+
+  .dv-status-bar {
+    padding: 6px 10px max(6px, env(safe-area-inset-bottom));
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .dv-status-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dv-code-outline {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: min(280px, 82vw);
+    z-index: 25;
+    box-shadow: var(--shadow-md);
+  }
+
+  .dv-zip-split {
+    flex-direction: column;
+  }
+
+  .dv-zip-list-pane {
+    width: 100%;
+    max-width: none;
+    max-height: 42%;
+    border-right: none;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+
+  .dv-cmdk-backdrop {
+    padding: max(16px, env(safe-area-inset-top)) 10px max(16px, env(safe-area-inset-bottom));
+  }
+
+  .dv-shortcut-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+

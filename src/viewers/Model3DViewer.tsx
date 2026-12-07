@@ -430,11 +430,16 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       axesHelper.visible = showBounds;
       scene.add(axesHelper);
 
+      renderer.domElement.style.touchAction = 'none';
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
       controls.autoRotate = autoRotate;
       controls.autoRotateSpeed = 1.6;
+      controls.touches = {
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      };
 
       let currentSphere = new THREE.Sphere();
       let currentHeight = 1;

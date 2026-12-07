@@ -682,8 +682,26 @@
 /* Shared Responsive Tweaks */
 @media (max-width: 640px) {
   .dv-topbar {
-    padding: 0 10px;
+    height: auto;
+    min-height: 48px;
+    padding: max(4px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 4px
+      max(10px, env(safe-area-inset-left));
     gap: 6px;
+  }
+
+  .dv-topbar .dv-btn {
+    min-height: 36px;
+    min-width: 36px;
+  }
+
+  .dv-tab {
+    height: 34px;
+    max-width: 170px;
+  }
+
+  .dv-tab-close {
+    width: 24px;
+    height: 24px;
   }
 
   .dv-brand-text {
@@ -692,16 +710,6 @@
 
   .dv-btn-label-hide-sm {
     display: none;
-  }
-
-  .dv-toolbar {
-    padding: 6px 10px;
-    gap: 8px;
-  }
-
-  .dv-search-box {
-    min-width: 140px;
-    max-width: none;
   }
 
   .dv-hero {
@@ -730,8 +738,8 @@
     font-size: 12px;
   }
 
-  .dv-status-bar {
-    padding: 4px 10px;
+  .dv-toast {
+    bottom: max(16px, env(safe-area-inset-bottom));
   }
 }
 

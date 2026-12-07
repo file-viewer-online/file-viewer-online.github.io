@@ -34,7 +34,9 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
   const [showOutline, setShowOutline] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > 900 : true
   );
-  const [showNotes, setShowNotes] = useState(true);
+  const [showNotes, setShowNotes] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 768 : true
+  );
   const [activeSlideId, setActiveSlideId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [matchCount, setMatchCount] = useState(0);
@@ -43,6 +45,7 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
   const deckRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const marksRef = useRef<HTMLElement[]>([]);
+  const touchSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 900px)');
@@ -520,7 +523,32 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
               <span>Parsing presentation…</span>
             </div>
           ) : (
-            <div className="dv-pptx-deck" ref={deckRef}>
+            <div
+              className="dv-pptx-deck"
+              ref={deckRef}
+              onTouchStart={(e) => {
+                if (viewMode !== 'deck' || e.touches.length !== 1) return;
+                touchSwipeRef.current = {
+                  x: e.touches[0].clientX,
+                  y: e.touches[0].clientY,
+                  time: performance.now(),
+                };
+              }}
+              onTouchEnd={(e) => {
+                const start = touchSwipeRef.current;
+                touchSwipeRef.current = null;
+                if (!start || viewMode !== 'deck' || e.changedTouches.length !== 1) return;
+                const dx = e.changedTouches[0].clientX - start.x;
+                const dy = e.changedTouches[0].clientY - start.y;
+                if (performance.now() - start.time < 550 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                  if (dx < 0) {
+                    setDeckIdx((i) => Math.min(slides.length - 1, i + 1));
+                  } else {
+                    setDeckIdx((i) => Math.max(0, i - 1));
+                  }
+                }
+              }}
+            >
               {viewMode === 'deck' && currentSlide
                 ? renderSlideCard(currentSlide)
                 : slides.map(renderSlideCard)}

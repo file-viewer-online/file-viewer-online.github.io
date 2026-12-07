@@ -14,11 +14,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ViewerProps } from '../types';
 import { getTabArrayBuffer, getTabBlob } from '../types';
 import { downloadBlob, stripExtension } from '../utils/clipboard';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
+import { usePinchPan } from '../utils/usePinchPan';
 
 type BgMode = 'checker' | 'light' | 'dark';
 
@@ -199,7 +200,7 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
   const idByLayerRef = useRef<WeakMap<Layer, string>>(new WeakMap());
   const hasFullLayerPixelsRef = useRef(false);
   const bufferRef = useRef<ArrayBuffer | null>(null);
-  const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
 
   const ensureFullLayerPixels = async (): Promise<boolean> => {
     if (hasFullLayerPixelsRef.current || !bufferRef.current) return true;
@@ -433,6 +434,46 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
     if (!item || item.width <= 0 || item.height <= 0 || !meta) return null;
     return item;
   }, [hoveredLayerId, selectedLayerId, layers, meta]);
+
+  const getPsdFitScale = useCallback((): number => {
+    const stage = stageRef.current;
+    if (!stage || !meta || !meta.w || !meta.h) return 1;
+    const availW = Math.max(40, stage.clientWidth - 40);
+    const availH = Math.max(40, stage.clientHeight - 40);
+    return Math.min(availW / meta.w, availH / meta.h, 1);
+  }, [meta]);
+
+  const psdPinchHandlers = usePinchPan({
+    scale: zoomMode === 'fit' ? getPsdFitScale() : scale,
+    pan,
+    minScale: 0.1,
+    maxScale: 8,
+    canSingleFingerPan: zoomMode === 'custom',
+    onChange: (nextScale, nextPan, fromPinch) => {
+      if (fromPinch) {
+        setZoomMode('custom');
+        setScale(nextScale);
+      }
+      setPan(nextPan);
+    },
+    onDoubleTap: (clientX, clientY, rect) => {
+      if (zoomMode === 'fit') {
+        const fitS = getPsdFitScale();
+        const targetScale = Math.min(4, Math.max(fitS * 2.2, 1));
+        const ratio = targetScale / Math.max(0.05, fitS);
+        const relX = clientX - (rect.left + rect.width / 2);
+        const relY = clientY - (rect.top + rect.height / 2);
+        setZoomMode('custom');
+        setScale(Number(targetScale.toFixed(2)));
+        setPan({ x: -relX * (ratio - 1), y: -relY * (ratio - 1) });
+      } else {
+        setZoomMode('fit');
+        setScale(1);
+        setPan({ x: 0, y: 0 });
+      }
+    },
+    onPanningChange: setIsPanning,
+  });
 
   return (
     <div className="dv-psd-wrap">
@@ -669,6 +710,7 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
         )}
 
         <div
+          ref={stageRef}
           className={`dv-image-stage is-${bgMode} ${zoomMode === 'custom' ? 'is-draggable' : ''} ${
             isPanning ? 'is-dragging' : ''
           }`}
@@ -687,28 +729,10 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
               setPan({ x: 0, y: 0 });
             }
           }}
-          onPointerDown={(e) => {
-            if (zoomMode !== 'custom') return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            dragStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
-            setIsPanning(true);
-          }}
-          onPointerMove={(e) => {
-            const drag = dragStartRef.current;
-            if (!drag) return;
-            setPan({
-              x: drag.panX + (e.clientX - drag.x),
-              y: drag.panY + (e.clientY - drag.y),
-            });
-          }}
-          onPointerUp={() => {
-            dragStartRef.current = null;
-            setIsPanning(false);
-          }}
-          onPointerCancel={() => {
-            dragStartRef.current = null;
-            setIsPanning(false);
-          }}
+          onPointerDown={psdPinchHandlers.onPointerDown}
+          onPointerMove={psdPinchHandlers.onPointerMove}
+          onPointerUp={psdPinchHandlers.onPointerUp}
+          onPointerCancel={psdPinchHandlers.onPointerCancel}
         >
           {loading ? (
             <div className="dv-state-box">

@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'fvo-shell-v8';
-const ASSETS_CACHE = 'fvo-assets-v8';
+const SHELL_CACHE = 'fvo-shell-v9';
+const ASSETS_CACHE = 'fvo-assets-v9';
 const MAX_CACHED_ASSETS = 140;
 
 self.addEventListener('install', (event) => {
@@ -57,8 +57,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Immutable hashed assets & local WASM decoders: cache-first, never cache HTML error pages
-  if (url.pathname.includes('/assets/') || url.pathname.includes('/draco/')) {
+  // Immutable hashed assets & local WASM/PDF decoders: cache-first, never cache HTML error pages
+  if (
+    url.pathname.includes('/assets/') ||
+    url.pathname.includes('/draco/') ||
+    url.pathname.includes('/pdf/')
+  ) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;

@@ -23,6 +23,7 @@ import { formatExifOrientation, parseExifFromBuffer, type ExifMetadata } from '.
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 import { isRawOrTiffImage } from '../utils/rawImageDecoder';
+import { usePinchPan } from '../utils/usePinchPan';
 
 type BgMode = 'checker' | 'light' | 'dark';
 
@@ -119,12 +120,15 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
   const [isPanning, setIsPanning] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [showInfo, setShowInfo] = useState(isRawOrTiff);
+  const [showInfo, setShowInfo] = useState(
+    () => isRawOrTiff && (typeof window === 'undefined' || window.innerWidth > 768)
+  );
   const [exif, setExif] = useState<ExifMetadata | null>(null);
   const [histData, setHistData] = useState<HistogramData | null>(null);
   const [eyedropperOn, setEyedropperOn] = useState(false);
   const [sampledPixel, setSampledPixel] = useState<SampledPixel | null>(null);
 
+  const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const bitmapCanvasRef = useRef<HTMLCanvasElement>(null);
   const heldBitmapRef = useRef<ImageBitmap | null>(null);
@@ -136,7 +140,6 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
     natW: number;
     natH: number;
   } | null>(null);
-  const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
 
   const buildImageAnalysis = useCallback(
     (source: HTMLImageElement | HTMLCanvasElement, natW: number, natH: number) => {
@@ -209,7 +212,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
     setHistData(null);
     setSampledPixel(null);
     setEyedropperOn(false);
-    setShowInfo(isRawOrTiff);
+    setShowInfo(isRawOrTiff && (typeof window === 'undefined' || window.innerWidth > 768));
     setHasBitmapFrame(false);
     setPageIndex(0);
     setPageCount(1);
@@ -542,6 +545,57 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
     .filter(Boolean)
     .join(' ');
 
+  const getVisualFitScale = useCallback((): number => {
+    const stage = stageRef.current;
+    const mediaEl = hasBitmapFrame ? bitmapCanvasRef.current : imgRef.current;
+    if (!stage || !mediaEl) return 1;
+    const baseW = hasBitmapFrame
+      ? (mediaEl as HTMLCanvasElement).width
+      : (mediaEl as HTMLImageElement).naturalWidth || naturalSize?.w || 0;
+    const baseH = hasBitmapFrame
+      ? (mediaEl as HTMLCanvasElement).height
+      : (mediaEl as HTMLImageElement).naturalHeight || naturalSize?.h || 0;
+    if (!baseW || !baseH) return 1;
+    const availW = Math.max(40, stage.clientWidth - 40);
+    const availH = Math.max(40, stage.clientHeight - 40);
+    return Math.min(availW / baseW, availH / baseH, 1);
+  }, [hasBitmapFrame, naturalSize]);
+
+  const effectivePinchScale = zoomMode === 'fit' ? getVisualFitScale() : scale;
+
+  const pinchHandlers = usePinchPan({
+    scale: effectivePinchScale,
+    pan,
+    minScale: 0.1,
+    maxScale: 8,
+    canSingleFingerPan: zoomMode === 'custom',
+    disabled: eyedropperOn,
+    onChange: (nextScale, nextPan, fromPinch) => {
+      if (fromPinch) {
+        setZoomMode('custom');
+        setScale(nextScale);
+      }
+      setPan(nextPan);
+    },
+    onDoubleTap: (clientX, clientY, rect) => {
+      if (zoomMode === 'fit') {
+        const fitS = getVisualFitScale();
+        const targetScale = Math.min(4, Math.max(fitS * 2.2, 1));
+        const ratio = targetScale / Math.max(0.05, fitS);
+        const relX = clientX - (rect.left + rect.width / 2);
+        const relY = clientY - (rect.top + rect.height / 2);
+        setZoomMode('custom');
+        setScale(Number(targetScale.toFixed(2)));
+        setPan({ x: -relX * (ratio - 1), y: -relY * (ratio - 1) });
+      } else {
+        setZoomMode('fit');
+        setScale(1);
+        setPan({ x: 0, y: 0 });
+      }
+    },
+    onPanningChange: setIsPanning,
+  });
+
   return (
     <div className="dv-image-wrap">
       <div className="dv-toolbar">
@@ -756,6 +810,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
       ) : (
         <div className="dv-img-main">
           <div
+            ref={stageRef}
             className={`dv-image-stage is-${bgMode} ${
               eyedropperOn
                 ? 'is-eyedropper'
@@ -789,31 +844,17 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
                 }
                 return;
               }
-              if (zoomMode !== 'custom') return;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              dragStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
-              setIsPanning(true);
+              pinchHandlers.onPointerDown(e);
             }}
             onPointerMove={(e) => {
               if (eyedropperOn) {
                 sampleColorAtEvent(e.clientX, e.clientY);
                 return;
               }
-              const drag = dragStartRef.current;
-              if (!drag) return;
-              setPan({
-                x: drag.panX + (e.clientX - drag.x),
-                y: drag.panY + (e.clientY - drag.y),
-              });
+              pinchHandlers.onPointerMove(e);
             }}
-            onPointerUp={() => {
-              dragStartRef.current = null;
-              setIsPanning(false);
-            }}
-            onPointerCancel={() => {
-              dragStartRef.current = null;
-              setIsPanning(false);
-            }}
+            onPointerUp={pinchHandlers.onPointerUp}
+            onPointerCancel={pinchHandlers.onPointerCancel}
           >
             {hasBitmapFrame ? (
               <canvas
