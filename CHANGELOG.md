@@ -3,6 +3,20 @@
 All notable refinements, format improvements, and fixes to **File Viewer Online** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Expanded 3D Format Support (Zero New Dependencies)**:
+  - **USD / USDZ (`.usdz`, `.usda`, `.usdc`, `.usd`)**: Lazy-loaded `USDLoader` supporting ASCII USDA, binary USDC Crate (`PXR-USDC`), and USDZ ZIP packages with embedded textures, preserved `upAxis` orientation, and animations.
+  - **Collada (`.dae`)**: Lazy-loaded `ColladaLoader` preserving `Z_UP` orientation, unit scaling, scene animations, and offline-safe texture fallback (zero 404 noise for missing sibling textures).
+  - **Autodesk 3DS (`.3ds`)**: Lazy-loaded `TDSLoader` with Z-Up default orientation, automatic vertex normals, double-sided rendering, and offline texture fallback.
+  - **3D Printing G-Code (`.gcode`, `.gco`)**: Lazy-loaded `GCodeLoader` with `LineSegments` integration across `Parts` (toggleable `Extrusion Path` vs `Travel Moves`), adaptive high-contrast line colors for `Studio`/`Light`/`Dark` backdrops, automatic `mm`/`in` unit detection, segment stats (`segs`), and horizontal `Slice` cross-section clipping.
+
+### Fixed
+- **3D Viewer Shading & Wireframe State**: Fixed a stale closure in `Model3DViewer` where toggling `Wire` or `Slice` could revert `Clay`/`Normals` shading back to `Lit`, and added complete GPU texture disposal on tab switch/unmount.
+
+---
+
 ## [1.1.0] — 2026-12-08
 
 Focused on dataset inspection, distraction-free reading, multi-tab ergonomics, and brand consistency.

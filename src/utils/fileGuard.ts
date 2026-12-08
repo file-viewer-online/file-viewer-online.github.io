@@ -231,6 +231,14 @@ const MODEL_SQLITE_EXTS = new Set([
   'gltf',
   'ply',
   'fbx',
+  'usdz',
+  'usda',
+  'usdc',
+  'usd',
+  'dae',
+  '3ds',
+  'gcode',
+  'gco',
   'sqlite',
   'sqlite3',
   'db',
@@ -279,6 +287,14 @@ const ZERO_COPY_EXTS = new Set([
   'gltf',
   'ply',
   'fbx',
+  'usdz',
+  'usda',
+  'usdc',
+  'usd',
+  'dae',
+  '3ds',
+  'gcode',
+  'gco',
   'csv',
   'tsv',
 ]);
@@ -291,6 +307,7 @@ const ALLOWED_ZIP_CONTAINER_EXTS = new Set([
   'xmind',
   'epub',
   '3mf',
+  'usdz',
   'docx',
   'xlsx',
   'xlsm',
@@ -432,10 +449,12 @@ function hasSupportedBinaryMagic(bytes: Uint8Array, ext: string): boolean {
     return true;
   }
 
-  // 3D binary formats: glTF (.glb), binary FBX, PLY, binary STL
+  // 3D binary formats: glTF (.glb), binary FBX, USD Crate (.usdc/.usd), 3DS, PLY, binary STL
   if (asciiAt(bytes, 0, 4) === 'glTF') return true;
   if (asciiAt(bytes, 0, 18) === 'Kaydara FBX Binary') return true;
-  if (ext === 'stl' || ext === 'ply' || ext === 'fbx') return true;
+  if (asciiAt(bytes, 0, 8) === 'PXR-USDC') return true;
+  if (ext === '3ds' && matchBytesAt(bytes, 0, [0x4d, 0x4d])) return true;
+  if (ext === 'stl' || ext === 'ply' || ext === 'fbx' || ext === 'usdc' || ext === 'usd' || ext === '3ds') return true;
 
   return false;
 }

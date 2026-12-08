@@ -53,6 +53,14 @@ const EXT_MAP: Record<string, FileKind> = {
   gltf: 'model3d',
   ply: 'model3d',
   fbx: 'model3d',
+  usdz: 'model3d',
+  usda: 'model3d',
+  usdc: 'model3d',
+  usd: 'model3d',
+  dae: 'model3d',
+  '3ds': 'model3d',
+  gcode: 'model3d',
+  gco: 'model3d',
 
   // Logs
   log: 'log',
@@ -300,7 +308,11 @@ function sniffZipOfficeKind(
   if (ascii.includes('application/epub+zip') || ascii.includes('META-INF/container.xml')) {
     return 'epub';
   }
-  if (ascii.includes('3dmodel.model') || ascii.includes('3D/')) {
+  if (
+    ascii.includes('3dmodel.model') ||
+    ascii.includes('3D/') ||
+    /\.usd[ac]?\b/i.test(ascii)
+  ) {
     return 'model3d';
   }
   if (ascii.includes('content.json') && ascii.includes('metadata.json')) {
@@ -648,6 +660,19 @@ export function getMimeType(filename: string, kind: FileKind): string {
       return 'model/3mf';
     case 'stl':
       return 'model/stl';
+    case 'usdz':
+      return 'model/vnd.usdz+zip';
+    case 'usd':
+    case 'usda':
+    case 'usdc':
+      return 'model/vnd.usd';
+    case 'dae':
+      return 'model/vnd.collada+xml';
+    case '3ds':
+      return 'image/x-3ds';
+    case 'gcode':
+    case 'gco':
+      return 'text/x.gcode;charset=utf-8';
     case 'html':
     case 'htm':
       return 'text/html;charset=utf-8';
@@ -724,6 +749,12 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
   // 3D binary magic bytes
   if (asciiAt(head, 0, 4) === 'glTF' || asciiAt(head, 0, 18) === 'Kaydara FBX Binary') {
     return { kind: 'model3d', detectedEncoding: '3D Binary' };
+  }
+  if (asciiAt(head, 0, 8) === 'PXR-USDC') {
+    return { kind: 'model3d', detectedEncoding: 'USD Crate' };
+  }
+  if (ext === '3ds' && hasBytes(head, [0x4d, 0x4d])) {
+    return { kind: 'model3d', detectedEncoding: '3DS Mesh' };
   }
 
   // PSD (8BPS)
@@ -813,6 +844,7 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     if (ext === 'epub') return { kind: 'epub', detectedEncoding: 'EPUB Book' };
     if (ext === 'xmind') return { kind: 'xmind', detectedEncoding: 'XMind Map' };
     if (ext === '3mf') return { kind: 'model3d', detectedEncoding: '3MF Mesh' };
+    if (ext === 'usdz') return { kind: 'model3d', detectedEncoding: 'USDZ Package' };
     if (ext === 'skill') return { kind: 'zip', detectedEncoding: 'Skill Package' };
     if (ext === 'zip') return { kind: 'zip', detectedEncoding: 'ZIP Archive' };
 
@@ -862,6 +894,18 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
             ? 'Parquet'
             : ext === 'skill'
             ? 'Skill Package'
+            : ext === 'usdz'
+            ? 'USDZ Package'
+            : ext === 'usda' || ext === 'usd'
+            ? 'USD Scene'
+            : ext === 'usdc'
+            ? 'USD Crate'
+            : ext === 'dae'
+            ? 'Collada DAE'
+            : ext === '3ds'
+            ? '3DS Mesh'
+            : ext === 'gcode' || ext === 'gco'
+            ? 'G-Code'
             : mapped === 'zip'
             ? 'Archive'
             : mapped === 'pdf'
@@ -903,7 +947,7 @@ export const FORMAT_META: Record<
   har: { label: 'HTTP Archive (.har)', shortLabel: 'HAR', description: 'Browser network trace inspector' },
   sqlite: { label: 'SQLite Database', shortLabel: 'SQLITE', description: 'Local SQLite browser & query runner' },
   font: { label: 'Font Specimen', shortLabel: 'FONT', description: 'TTF, OTF, WOFF & WOFF2 font preview' },
-  model3d: { label: '3D Model (.3mf/.stl/.obj/.glb/.fbx)', shortLabel: '3D', description: 'Interactive Three.js 3D viewport' },
+  model3d: { label: '3D Model (.3mf/.stl/.obj/.glb/.fbx/.usdz/.dae/.3ds/.gcode)', shortLabel: '3D', description: 'Interactive Three.js 3D viewport' },
   psd: { label: 'Photoshop (.psd)', shortLabel: 'PSD', description: 'Photoshop composite preview & layer tree' },
   image: { label: 'Image / RAW / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, GIF, TIFF, Camera RAW and SVG' },
   audio: { label: 'Audio', shortLabel: 'AUD', description: 'MP3, WAV, OGG, M4A, FLAC and AAC' },

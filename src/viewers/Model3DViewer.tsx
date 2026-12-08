@@ -33,6 +33,7 @@ type ViewPreset = 'iso' | 'front' | 'top' | 'right' | 'left' | 'back';
 interface ModelStats {
   vertices: number;
   triangles: number;
+  segments: number;
   dims: [number, number, number];
   unitSuffix: string;
 }
@@ -40,7 +41,21 @@ interface ModelStats {
 interface PartItem {
   id: string;
   name: string;
-  triangles: number;
+  count: number;
+  unit: 't' | 's' | 'p';
+}
+
+// 1x1 opaque white PNG used when standalone .dae/.3ds files reference missing sibling textures
+const FALLBACK_TEXTURE_URI =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+function createOfflineLoadingManager(THREE: typeof ThreeTypes): ThreeTypes.LoadingManager {
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => {
+    if (/^(?:blob:|data:|https?:)/i.test(url)) return url;
+    return FALLBACK_TEXTURE_URI;
+  });
+  return manager;
 }
 
 function unitShortLabel(unit: string): string {
@@ -64,7 +79,8 @@ function unitShortLabel(unit: string): string {
 
 export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
   const ext = (tab.name.split('/').pop() ?? '').toLowerCase().split('.').pop() ?? '';
-  const defaultUpAxis: 'z' | 'y' = ext === '3mf' || ext === 'stl' ? 'z' : 'y';
+  const defaultUpAxis: 'z' | 'y' =
+    ext === '3mf' || ext === 'stl' || ext === '3ds' || ext === 'gcode' || ext === 'gco' ? 'z' : 'y';
 
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
@@ -285,17 +301,111 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         const group = new FBXLoader().parse(buffer, '');
         rootObj = group;
         loadedAnimations = (group as unknown as { animations?: ThreeTypes.AnimationClip[] }).animations ?? [];
+      } else if (ext === 'usdz' || ext === 'usda' || ext === 'usdc' || ext === 'usd') {
+        const { USDLoader } = await import('three/examples/jsm/loaders/USDLoader.js');
+        const usdLoader = new USDLoader();
+        const parsedUsd = await new Promise<ThreeTypes.Group>((resolve, reject) => {
+          try {
+            usdLoader.parse(
+              buffer,
+              '',
+              (group) => resolve(group),
+              (err) => reject(err)
+            );
+          } catch (err) {
+            reject(err);
+          }
+        });
+        // Preserve USDLoader's internal upAxis rotation on parsedUsd by wrapping it
+        const wrapper = new THREE.Group();
+        wrapper.name = stripExtension(tab.name) || 'USD Scene';
+        wrapper.add(parsedUsd);
+        rootObj = wrapper;
+        loadedAnimations = parsedUsd.animations ?? [];
+      } else if (ext === 'dae') {
+        const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js');
+        const text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+        const collada = new ColladaLoader(createOfflineLoadingManager(THREE)).parse(text, '');
+        if (!collada?.scene) {
+          throw new Error('Could not parse Collada (.dae) scene.');
+        }
+        // Preserve ColladaLoader's Z_UP rotation and unit scale inside a wrapper group
+        const wrapper = new THREE.Group();
+        wrapper.name = stripExtension(tab.name) || 'Collada Scene';
+        wrapper.add(collada.scene);
+        rootObj = wrapper;
+        loadedAnimations = collada.scene.animations ?? [];
+      } else if (ext === '3ds') {
+        const { TDSLoader } = await import('three/examples/jsm/loaders/TDSLoader.js');
+        const group = new TDSLoader(createOfflineLoadingManager(THREE)).parse(buffer, '');
+        group.traverse((child) => {
+          const m = child as ThreeTypes.Mesh;
+          if (m.isMesh && m.geometry && !m.geometry.attributes.normal) {
+            m.geometry.computeVertexNormals();
+          }
+          if (m.isMesh && m.material) {
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            mats.forEach((mat) => {
+              mat.side = THREE.DoubleSide;
+            });
+          }
+        });
+        rootObj = group;
+      } else if (ext === 'gcode' || ext === 'gco') {
+        const { GCodeLoader } = await import('three/examples/jsm/loaders/GCodeLoader.js');
+        const text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+        unitSuffix = /\bG20\b/.test(text) ? 'in' : 'mm';
+        const gcodeGroup = new GCodeLoader().parse(text);
+        // Let orientAndFit manage Z-Up vs Y-Up consistently
+        gcodeGroup.rotation.set(0, 0, 0);
+        const toRemove: ThreeTypes.Object3D[] = [];
+        gcodeGroup.traverse((child) => {
+          const line = child as ThreeTypes.LineSegments;
+          if (!line.isLine || !line.geometry) return;
+          const pos = line.geometry.attributes.position;
+          if (!pos || pos.count === 0) {
+            toRemove.push(line);
+            return;
+          }
+          const mat = line.material as ThreeTypes.LineBasicMaterial | undefined;
+          if (mat?.name === 'extruded') {
+            line.name = 'Extrusion Path';
+            mat.color.setHex(0x38bdf8);
+          } else if (mat?.name === 'path') {
+            line.name = 'Travel Moves';
+            mat.color.setHex(0xf97316);
+            mat.transparent = true;
+            mat.opacity = 0.32;
+          }
+        });
+        toRemove.forEach((o) => o.parent?.remove(o));
+        rootObj = gcodeGroup;
       } else {
         throw new Error(`Unsupported 3D format: .${ext}`);
       }
 
       if (cancelled) return;
 
+      const extrusionLineMaterials: ThreeTypes.LineBasicMaterial[] = [];
+      if (ext === 'gcode' || ext === 'gco') {
+        rootObj.traverse((child) => {
+          const line = child as ThreeTypes.LineSegments;
+          if (line.isLine && line.material) {
+            const mat = line.material as ThreeTypes.LineBasicMaterial;
+            if (mat.name === 'extruded') extrusionLineMaterials.push(mat);
+          }
+        });
+      }
+
       const scene = new THREE.Scene();
       const applySceneBg = (bg: StageBg) => {
         scene.background = new THREE.Color(
           bg === 'light' ? 0xf6f8fb : bg === 'dark' ? 0x111318 : 0x1a202c
         );
+        const gcodeHex = bg === 'light' ? 0x0284c7 : 0x38bdf8;
+        extrusionLineMaterials.forEach((mat) => {
+          mat.color.setHex(gcodeHex);
+        });
       };
       applySceneBg(stageBg);
 
@@ -362,22 +472,30 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
 
       let totalVerts = 0;
       let totalTris = 0;
+      let totalSegments = 0;
       let partCounter = 1;
 
       rootObj.traverse((child) => {
         const mesh = child as ThreeTypes.Mesh;
         const pts = child as ThreeTypes.Points;
-        if ((mesh.isMesh || pts.isPoints) && mesh.geometry) {
+        const line = child as ThreeTypes.Line;
+        const isLine = Boolean(line.isLine);
+        if ((mesh.isMesh || pts.isPoints || isLine) && mesh.geometry) {
           const pos = mesh.geometry.attributes.position;
-          if (pos) totalVerts += pos.count;
+          const vertCount = pos ? pos.count : 0;
+          totalVerts += vertCount;
           const triCount = mesh.isMesh
             ? mesh.geometry.index
               ? Math.floor(mesh.geometry.index.count / 3)
-              : pos
-              ? Math.floor(pos.count / 3)
-              : 0
+              : Math.floor(vertCount / 3)
+            : 0;
+          const segCount = isLine
+            ? (child as ThreeTypes.LineSegments).isLineSegments
+              ? Math.floor(vertCount / 2)
+              : Math.max(0, vertCount - 1)
             : 0;
           totalTris += triCount;
+          totalSegments += segCount;
 
           if (mesh.isMesh && !mesh.material) {
             mesh.material = new THREE.MeshStandardMaterial({
@@ -407,7 +525,8 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
           collectedParts.push({
             id: partId,
             name: partName,
-            triangles: triCount,
+            count: mesh.isMesh ? triCount : isLine ? segCount : vertCount,
+            unit: mesh.isMesh ? 't' : isLine ? 's' : 'p',
           });
         }
       });
@@ -519,6 +638,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         setStats({
           vertices: totalVerts,
           triangles: totalTris,
+          segments: totalSegments,
           dims: [
             Number(size.x.toFixed(2)),
             Number(size.y.toFixed(2)),
@@ -530,7 +650,12 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
 
       orientAndFit(upAxis);
 
+      let currentShading: ShadingMode = shading;
+      let currentWireframe = wireframe;
+
       const applyMaterialSettings = (mode: ShadingMode, wf: boolean, clip: boolean, pct: number) => {
+        currentShading = mode;
+        currentWireframe = wf;
         currentClipEnabled = clip;
         currentClipPct = pct;
         updateClipConstant();
@@ -551,7 +676,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
 
       applyMaterialSettings(shading, wireframe, sliceEnabled, slicePct);
 
-      // Animation mixer for GLB / FBX
+      // Animation mixer for GLB / FBX / USD / Collada DAE
       let mixer: ThreeTypes.AnimationMixer | null = null;
       let activeAction: ThreeTypes.AnimationAction | null = null;
       let isPlayingAnim = true;
@@ -565,8 +690,8 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       controlsRef.current = {
         setView: applyPreset,
         setUpAxis: orientAndFit,
-        setShading: (mode) => applyMaterialSettings(mode, wireframe, currentClipEnabled, currentClipPct),
-        setWireframe: (wf) => applyMaterialSettings(shading, wf, currentClipEnabled, currentClipPct),
+        setShading: (mode) => applyMaterialSettings(mode, currentWireframe, currentClipEnabled, currentClipPct),
+        setWireframe: (wf) => applyMaterialSettings(currentShading, wf, currentClipEnabled, currentClipPct),
         setGrid: (v) => {
           gridHelperRef.visible = v;
         },
@@ -578,7 +703,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
           controls.autoRotate = v;
         },
         setBg: applySceneBg,
-        setClip: (enabled, pct) => applyMaterialSettings(shading, wireframe, enabled, pct),
+        setClip: (enabled, pct) => applyMaterialSettings(currentShading, currentWireframe, enabled, pct),
         setPartVisibility: (hidden, solo) => {
           for (const rec of meshRecords) {
             if (solo !== null) {
@@ -634,12 +759,34 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       cleanupScene = () => {
         controlsRef.current = null;
         controls.dispose();
+        const disposedTextures = new Set<ThreeTypes.Texture>();
+        const disposeMaterial = (mat: ThreeTypes.Material) => {
+          const rec = mat as unknown as Record<string, unknown>;
+          for (const key of [
+            'map',
+            'normalMap',
+            'roughnessMap',
+            'metalnessMap',
+            'emissiveMap',
+            'aoMap',
+            'alphaMap',
+            'bumpMap',
+            'specularMap',
+          ]) {
+            const tex = rec[key] as ThreeTypes.Texture | undefined;
+            if (tex && tex.isTexture && !disposedTextures.has(tex)) {
+              disposedTextures.add(tex);
+              tex.dispose();
+            }
+          }
+          mat.dispose();
+        };
         rootObj.traverse((child) => {
           const m = child as ThreeTypes.Mesh;
           m.geometry?.dispose();
           if (m.material) {
             const mats = Array.isArray(m.material) ? m.material : [m.material];
-            mats.forEach((mat) => mat.dispose());
+            mats.forEach(disposeMaterial);
           }
         });
         clayMaterial.dispose();
@@ -797,7 +944,13 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         <div className="dv-toolbar-group">
           <span className="dv-stat-pill">
             {stats
-              ? `${formatNumber(stats.triangles)} tris · ${stats.dims.join('×')}${
+              ? `${
+                  stats.triangles > 0
+                    ? `${formatNumber(stats.triangles)} tris`
+                    : stats.segments > 0
+                    ? `${formatNumber(stats.segments)} segs`
+                    : `${formatNumber(stats.vertices)} pts`
+                } · ${stats.dims.join('×')}${
                   stats.unitSuffix ? ` ${stats.unitSuffix}` : ''
                 } · `
               : ''}
@@ -889,7 +1042,10 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
                     >
                       {p.name}
                     </button>
-                    <span className="dv-psd-layer-op">{formatNumber(p.triangles)}t</span>
+                    <span className="dv-psd-layer-op">
+                      {formatNumber(p.count)}
+                      {p.unit}
+                    </span>
                   </div>
                 );
               })}

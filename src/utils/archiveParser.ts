@@ -76,6 +76,14 @@ export function inferKindFromPath(path: string): FileKind {
     case 'gltf':
     case 'ply':
     case 'fbx':
+    case 'usdz':
+    case 'usda':
+    case 'usdc':
+    case 'usd':
+    case 'dae':
+    case '3ds':
+    case 'gcode':
+    case 'gco':
       return 'model3d';
     case 'log':
     case 'out':
