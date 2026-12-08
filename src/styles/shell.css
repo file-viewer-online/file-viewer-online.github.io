@@ -80,10 +80,13 @@
   font-size: 12.5px;
   max-width: 220px;
   flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease;
 }
 
-.dv-tab:hover {
+.dv-tab:not(.is-active):hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -93,6 +96,7 @@
   color: var(--text-primary);
   border-color: var(--border-hairline);
   box-shadow: var(--shadow-xs);
+  cursor: default;
 }
 
 .dv-tab-name {
@@ -112,6 +116,7 @@
   color: var(--text-muted);
   opacity: 0.72;
   flex-shrink: 0;
+  cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
