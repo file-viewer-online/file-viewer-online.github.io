@@ -6,10 +6,13 @@ import {
   ArrowUp,
   ArrowUpDown,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
   Download,
   ExternalLink,
+  LayoutGrid,
   Rows3,
   Search,
   Table2,
@@ -29,7 +32,7 @@ import { decodeBuffer } from '../utils/encoding';
 import { fastParseCsvRows } from '../utils/fastCsvScanner';
 import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
-import { parseXlsxWorkbook, type XlsxSheetRaw } from '../utils/xlsxParser';
+import { parseXlsxWorkbook, type SheetCellImage, type XlsxSheetRaw } from '../utils/xlsxParser';
 
 const SYNC_CSV_BYTE_LIMIT = 256 * 1024;
 const TEXT_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -128,6 +131,9 @@ export default function CsvViewer({
   const [resizingCol, setResizingCol] = useState<number | null>(null);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [bannerCollapsed, setBannerCollapsed] = useState(false);
+  const [viewMode, setViewMode] = useState<'table' | 'gallery'>('table');
+  const [galleryLimit, setGalleryLimit] = useState(60);
+  const [lightbox, setLightbox] = useState<{ dataIdx: number; colIdx: number } | null>(null);
 
   // Excel / ODS / Parquet workbook state
   const [sheets, setSheets] = useState<XlsxSheetRaw[]>([]);
@@ -151,6 +157,7 @@ export default function CsvViewer({
   const scrollRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const csvJobRef = useRef(0);
+  const imageUrlCacheRef = useRef<Map<string, string>>(new Map());
 
   // Spreadsheet parsing effect
   useEffect(() => {
@@ -398,6 +405,89 @@ export default function CsvViewer({
     [isXlsx, activeSheet, hasHeader]
   );
 
+  // Revoke lazily created image blob URLs when tab changes or unmounts
+  useEffect(() => {
+    const cache = imageUrlCacheRef.current;
+    return () => {
+      cache.forEach((url) => URL.revokeObjectURL(url));
+      cache.clear();
+    };
+  }, [tab.id, tab.buffer, tab.blob]);
+
+  const hasSheetImages = useMemo(
+    () => Boolean(isXlsx && activeSheet?.images && Object.keys(activeSheet.images).length > 0),
+    [isXlsx, activeSheet]
+  );
+
+  const primaryImageColIdx = useMemo(() => {
+    if (!hasSheetImages || !activeSheet?.images) return -1;
+    const firstKey = Object.keys(activeSheet.images)[0];
+    if (!firstKey) return -1;
+    const colPart = Number.parseInt(firstKey.split(':')[1] ?? '-1', 10);
+    return Number.isInteger(colPart) ? colPart : -1;
+  }, [hasSheetImages, activeSheet]);
+
+  useEffect(() => {
+    setViewMode('table');
+    setGalleryLimit(60);
+    setLightbox(null);
+  }, [tab.id, activeSheetIdx]);
+
+  const getCellImage = useCallback(
+    (dataIdx: number, colIdx: number): { image: SheetCellImage; url: string } | null => {
+      if (!isXlsx || !activeSheet?.images) return null;
+      const rawRowIdx = hasHeader ? dataIdx + 1 : dataIdx;
+      const key = `${rawRowIdx}:${colIdx}`;
+      const image = activeSheet.images[key];
+      if (!image) return null;
+      const cacheKey = `${activeSheetIdx}:${key}`;
+      let url = imageUrlCacheRef.current.get(cacheKey);
+      if (!url) {
+        const copy = new Uint8Array(image.bytes.byteLength);
+        copy.set(image.bytes);
+        url = URL.createObjectURL(new Blob([copy], { type: image.mime }));
+        imageUrlCacheRef.current.set(cacheKey, url);
+      }
+      return { image, url };
+    },
+    [isXlsx, activeSheet, activeSheetIdx, hasHeader]
+  );
+
+  const downloadCellImage = useCallback(
+    (img: SheetCellImage, dataIdx: number, colIdx: number) => {
+      const ext =
+        img.mime === 'image/jpeg'
+          ? 'jpg'
+          : img.mime === 'image/svg+xml'
+          ? 'svg'
+          : img.mime.split('/')[1] || 'png';
+      const base = img.label
+        ? img.label.replace(/[^\w.-]+/g, '_')
+        : `${stripExtension(tab.name)}_row${dataIdx + 1}_col${colIdx + 1}.${ext}`;
+      const outName = base.includes('.') ? base : `${base}.${ext}`;
+      const copy = new Uint8Array(img.bytes.byteLength);
+      copy.set(img.bytes);
+      downloadBlob(new Blob([copy], { type: img.mime }), outName, img.mime);
+      onNotify(`Saved ${outName}`);
+    },
+    [tab.name, onNotify]
+  );
+
+  const formatDrawerJson = (val: string): string | null => {
+    const trimmed = val.trim();
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    ) {
+      try {
+        return JSON.stringify(JSON.parse(trimmed), null, 2);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
   const commitEdit = useCallback(
     (dataIdx: number, colIdx: number, nextVal: string) => {
       const key = makeEditKey(dataIdx, colIdx);
@@ -528,7 +618,7 @@ export default function CsvViewer({
     return indices;
   }, [parsed.rows, parsed.headers.length, parsed.numericCols, deferredQuery, sort, edits.size, getCellValue]);
 
-  const rowHeight = compact ? 33 : 43;
+  const rowHeight = hasSheetImages ? (compact ? 64 : 88) : compact ? 33 : 43;
 
   const rowVirtualizer = useVirtualizer({
     count: filteredAndSortedIndices.length,
@@ -540,6 +630,42 @@ export default function CsvViewer({
   useEffect(() => {
     rowVirtualizer.measure();
   }, [rowHeight, rowVirtualizer]);
+
+  const stepLightbox = useCallback(
+    (delta: 1 | -1) => {
+      if (!lightbox || filteredAndSortedIndices.length === 0) return;
+      const curPos = filteredAndSortedIndices.indexOf(lightbox.dataIdx);
+      const start = curPos === -1 ? 0 : curPos;
+      const len = filteredAndSortedIndices.length;
+      for (let step = 1; step <= len; step += 1) {
+        const nextPos = (start + delta * step + len) % len;
+        const candIdx = filteredAndSortedIndices[nextPos];
+        if (getCellImage(candIdx, lightbox.colIdx)) {
+          setLightbox({ dataIdx: candIdx, colIdx: lightbox.colIdx });
+          return;
+        }
+      }
+    },
+    [lightbox, filteredAndSortedIndices, getCellImage]
+  );
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setLightbox(null);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepLightbox(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepLightbox(1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightbox, stepLightbox]);
 
   useEffect(() => {
     if (!downloadOpen) return;
@@ -932,6 +1058,31 @@ export default function CsvViewer({
             <span>{compact ? 'Compact' : 'Comfy'}</span>
           </button>
 
+          {hasSheetImages && (
+            <div className="dv-segmented" role="tablist" aria-label="Dataset view mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'table'}
+                className={`dv-segmented-btn ${viewMode === 'table' ? 'is-active' : ''}`}
+                onClick={() => setViewMode('table')}
+              >
+                <Table2 size={12} />
+                <span>Table</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'gallery'}
+                className={`dv-segmented-btn ${viewMode === 'gallery' ? 'is-active' : ''}`}
+                onClick={() => setViewMode('gallery')}
+              >
+                <LayoutGrid size={12} />
+                <span>Gallery</span>
+              </button>
+            </div>
+          )}
+
           {editCount > 0 && (
             <span className="dv-edits-pill">
               <span className="dv-edits-dot" aria-hidden="true" />
@@ -1053,6 +1204,80 @@ export default function CsvViewer({
         <div className="dv-state-box">
           <p>This sheet is empty.</p>
         </div>
+      ) : hasSheetImages && viewMode === 'gallery' && primaryImageColIdx >= 0 ? (
+        <div className="dv-csv-gallery-scroll">
+          {filteredAndSortedIndices.length === 0 ? (
+            <div className="dv-state-box" style={{ minHeight: 220 }}>
+              <p>No rows match “{query}”.</p>
+            </div>
+          ) : (
+            <>
+              <div className="dv-csv-gallery-grid">
+                {filteredAndSortedIndices.slice(0, galleryLimit).map((dataIdx) => {
+                  const imgInfo = getCellImage(dataIdx, primaryImageColIdx);
+                  const nonImageCols = parsed.headers
+                    .map((h, cIdx) => ({ h, cIdx }))
+                    .filter(({ cIdx }) => cIdx !== primaryImageColIdx);
+                  const titleCol = nonImageCols[0];
+                  const subCol = nonImageCols[1];
+                  const titleText = titleCol
+                    ? getCellValue(dataIdx, titleCol.cIdx) || `Row ${dataIdx + 1}`
+                    : `Row ${dataIdx + 1}`;
+                  const subText = subCol ? getCellValue(dataIdx, subCol.cIdx) : '';
+
+                  return (
+                    <article key={dataIdx} className="dv-csv-gallery-card">
+                      {imgInfo ? (
+                        <button
+                          type="button"
+                          className="dv-csv-gallery-media"
+                          onClick={() => setLightbox({ dataIdx, colIdx: primaryImageColIdx })}
+                          aria-label={`Preview image for row ${dataIdx + 1}`}
+                        >
+                          <img src={imgInfo.url} alt={titleText} loading="lazy" />
+                          <span className="dv-csv-gallery-rowtag">#{dataIdx + 1}</span>
+                        </button>
+                      ) : (
+                        <div className="dv-csv-gallery-media">
+                          <span className="dv-csv-empty-cell">No image</span>
+                          <span className="dv-csv-gallery-rowtag">#{dataIdx + 1}</span>
+                        </div>
+                      )}
+                      <div
+                        className="dv-csv-gallery-info"
+                        onClick={() => setSelectedRowIdx(dataIdx)}
+                        style={{ cursor: 'pointer' }}
+                        title="Click to inspect full row details"
+                      >
+                        <div className="dv-csv-gallery-title" title={titleText}>
+                          {titleText}
+                        </div>
+                        {subText && (
+                          <div className="dv-csv-gallery-sub" title={subText}>
+                            {subText}
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {filteredAndSortedIndices.length > galleryLimit && (
+                <div className="dv-csv-gallery-more">
+                  <button
+                    type="button"
+                    className="dv-btn"
+                    onClick={() => setGalleryLimit((n) => n + 60)}
+                  >
+                    Load more ({formatNumber(filteredAndSortedIndices.length - galleryLimit)}{' '}
+                    remaining)
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       ) : (
         <div
           className="dv-csv-scroll"
@@ -1141,12 +1366,15 @@ export default function CsvViewer({
 
                       {parsed.headers.map((_, colIdx) => {
                         const cellVal = getCellValue(dataIdx, colIdx);
-                        const cellHref = getCellHref(dataIdx, colIdx, cellVal);
-                        const isNum = parsed.numericCols[colIdx] && isNumericValue(cellVal);
+                        const cellImage = getCellImage(dataIdx, colIdx);
+                        const cellHref = cellImage ? null : getCellHref(dataIdx, colIdx, cellVal);
+                        const isNum = !cellImage && parsed.numericCols[colIdx] && isNumericValue(cellVal);
                         const isCellSel =
                           selectedCell?.visIdx === vRow.index && selectedCell.colIdx === colIdx;
                         const isEditingThis =
-                          editingCell?.dataIdx === dataIdx && editingCell.colIdx === colIdx;
+                          !cellImage &&
+                          editingCell?.dataIdx === dataIdx &&
+                          editingCell.colIdx === colIdx;
                         const isEdited = edits.has(makeEditKey(dataIdx, colIdx));
 
                         return (
@@ -1154,23 +1382,49 @@ export default function CsvViewer({
                             key={colIdx}
                             role="cell"
                             className={`dv-csv-cell ${isNum ? 'is-num' : ''} ${
-                              isCellSel ? 'is-cell-selected' : ''
-                            } ${isEdited ? 'is-edited' : ''} ${
-                              isEditingThis ? 'is-editing' : ''
-                            }`}
+                              cellImage ? (compact ? 'is-image' : 'is-image is-image-comfy') : ''
+                            } ${isCellSel ? 'is-cell-selected' : ''} ${
+                              isEdited ? 'is-edited' : ''
+                            } ${isEditingThis ? 'is-editing' : ''}`}
                             style={{ width: effectiveWidths[colIdx] }}
                             onClick={() => {
                               setSelectedCell({ visIdx: vRow.index, colIdx });
                               scrollRef.current?.focus();
                             }}
-                            onDoubleClick={() => startEditingAt(vRow.index, colIdx)}
+                            onDoubleClick={() => {
+                              if (cellImage) {
+                                setLightbox({ dataIdx, colIdx });
+                              } else {
+                                startEditingAt(vRow.index, colIdx);
+                              }
+                            }}
                             title={
-                              cellVal
+                              cellImage
+                                ? `${cellVal}\n(Click thumbnail to preview full size)`
+                                : cellVal
                                 ? `${cellVal}${cellHref && cellHref !== cellVal ? `\n${cellHref}` : ''}\n(Click to select · Double-click to edit)`
                                 : 'Empty (double-click to edit)'
                             }
                           >
-                            {isEditingThis && editingCell ? (
+                            {cellImage ? (
+                              <button
+                                type="button"
+                                className="dv-csv-thumb-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setLightbox({ dataIdx, colIdx });
+                                }}
+                                aria-label={`Preview ${cellVal}`}
+                              >
+                                <img
+                                  src={cellImage.url}
+                                  alt={cellVal}
+                                  className="dv-csv-thumb"
+                                  loading="lazy"
+                                />
+                                <span className="dv-csv-thumb-meta">{cellVal}</span>
+                              </button>
+                            ) : isEditingThis && editingCell ? (
                               <input
                                 type="text"
                                 autoFocus
@@ -1289,7 +1543,9 @@ export default function CsvViewer({
               </>
             ) : (
               <span className="dv-status-muted">
-                Click cell to select · Double-click to edit · Drag column edge to resize
+                {hasSheetImages
+                  ? 'Click any thumbnail to preview · Switch to Gallery for card view · Click # for full row details'
+                  : 'Click cell to select · Double-click to edit · Drag column edge to resize'}
               </span>
             )}
           </div>
@@ -1345,12 +1601,23 @@ export default function CsvViewer({
             <div className="dv-drawer-body">
               {parsed.headers.map((header, idx) => {
                 const val = getCellValue(selectedRowIdx, idx);
-                const href = getCellHref(selectedRowIdx, idx, val);
+                const imgInfo = getCellImage(selectedRowIdx, idx);
+                const href = imgInfo ? null : getCellHref(selectedRowIdx, idx, val);
+                const prettyJson = imgInfo ? null : formatDrawerJson(val);
                 return (
                   <div key={idx} className="dv-drawer-field">
                     <div className="dv-drawer-key">
                       <span>{header}</span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        {imgInfo && (
+                          <button
+                            type="button"
+                            className="dv-json-mini-btn"
+                            onClick={() => downloadCellImage(imgInfo.image, selectedRowIdx, idx)}
+                          >
+                            <Download size={10} /> Save image
+                          </button>
+                        )}
                         {href && (
                           <a
                             href={href}
@@ -1363,20 +1630,33 @@ export default function CsvViewer({
                             <ExternalLink size={10} /> Open
                           </a>
                         )}
-                        {val && (
+                        {val && !imgInfo && (
                           <button
                             type="button"
                             className="dv-json-mini-btn"
-                            onClick={() => copyText(val, `Copied "${header}"`)}
+                            onClick={() => copyText(prettyJson ?? val, `Copied "${header}"`)}
                           >
                             <Copy size={10} /> Copy
                           </button>
                         )}
                       </span>
                     </div>
-                    <div className="dv-drawer-val">
-                      {val || <span className="dv-csv-empty-cell">(empty)</span>}
-                    </div>
+                    {imgInfo ? (
+                      <button
+                        type="button"
+                        className="dv-drawer-img-btn"
+                        onClick={() => setLightbox({ dataIdx: selectedRowIdx, colIdx: idx })}
+                        title="Click to zoom"
+                      >
+                        <img src={imgInfo.url} alt={val} className="dv-drawer-img" />
+                      </button>
+                    ) : prettyJson ? (
+                      <pre className="dv-drawer-val dv-drawer-val--json">{prettyJson}</pre>
+                    ) : (
+                      <div className="dv-drawer-val">
+                        {val || <span className="dv-csv-empty-cell">(empty)</span>}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1384,6 +1664,91 @@ export default function CsvViewer({
           </div>
         </div>
       )}
+
+      {lightbox && (() => {
+        const lbImg = getCellImage(lightbox.dataIdx, lightbox.colIdx);
+        if (!lbImg) return null;
+        const lbSummary = getCellValue(lightbox.dataIdx, lightbox.colIdx);
+        const captionFields = parsed.headers
+          .map((h, cIdx) => ({ h, cIdx, v: getCellValue(lightbox.dataIdx, cIdx) }))
+          .filter((f) => f.cIdx !== lightbox.colIdx && f.v);
+        return (
+          <div
+            className="dv-csv-lightbox"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Image preview for row ${lightbox.dataIdx + 1}`}
+            onClick={() => setLightbox(null)}
+          >
+            <div className="dv-csv-lightbox-top" onClick={(e) => e.stopPropagation()}>
+              <div className="dv-csv-lightbox-meta">
+                <span className="dv-csv-lightbox-pill">
+                  Row {lightbox.dataIdx + 1} / {formatNumber(parsed.rows.length)}
+                </span>
+                <span className="dv-csv-lightbox-label">{lbSummary}</span>
+              </div>
+              <div className="dv-csv-lightbox-actions">
+                <button
+                  type="button"
+                  className="dv-csv-lightbox-btn"
+                  onClick={() => stepLightbox(-1)}
+                  title="Previous image (←)"
+                  aria-label="Previous image"
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="dv-csv-lightbox-btn"
+                  onClick={() => stepLightbox(1)}
+                  title="Next image (→)"
+                  aria-label="Next image"
+                >
+                  <ChevronRight size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="dv-csv-lightbox-btn"
+                  onClick={() => downloadCellImage(lbImg.image, lightbox.dataIdx, lightbox.colIdx)}
+                  title="Download image"
+                >
+                  <Download size={14} />
+                  <span className="dv-btn-label-hide-sm">Download</span>
+                </button>
+                <button
+                  type="button"
+                  className="dv-csv-lightbox-btn"
+                  onClick={() => setLightbox(null)}
+                  aria-label="Close image preview"
+                  title="Close (Esc)"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+
+            <div className="dv-csv-lightbox-stage">
+              <img
+                src={lbImg.url}
+                alt={lbSummary}
+                className="dv-csv-lightbox-img"
+                onClick={(e) => e.stopPropagation()}
+              />
+            </div>
+
+            {captionFields.length > 0 && (
+              <div className="dv-csv-lightbox-caption" onClick={(e) => e.stopPropagation()}>
+                {captionFields.slice(0, 8).map((f) => (
+                  <div key={f.cIdx} className="dv-csv-lightbox-field">
+                    <strong>{f.h}:</strong>
+                    <span>{f.v.length > 180 ? `${f.v.slice(0, 180)}…` : f.v}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

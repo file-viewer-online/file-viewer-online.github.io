@@ -1,9 +1,16 @@
+export interface SheetCellImage {
+  bytes: Uint8Array;
+  mime: string;
+  label?: string;
+}
+
 export interface XlsxSheetRaw {
   name: string;
   rawRows: string[][];
   banners?: string[];
   colWidths?: number[];
   hyperlinks?: Record<string, string>; // key: `${rawRowIdx}:${colIdx}`
+  images?: Record<string, SheetCellImage>; // key: `${rawRowIdx}:${colIdx}`
 }
 
 interface NumberStyleDescriptor {

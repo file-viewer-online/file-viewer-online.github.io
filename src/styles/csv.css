@@ -355,3 +355,342 @@
   word-break: break-word;
   line-height: 1.5;
 }
+
+.dv-drawer-val--json {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.48;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  padding: 8px 10px;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.dv-drawer-img-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-surface);
+  cursor: zoom-in;
+}
+
+.dv-drawer-img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  background: var(--bg-desk);
+}
+
+/* Embedded Image Cells (Parquet vision datasets, etc.) */
+.dv-csv-cell.is-image {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  cursor: default;
+}
+
+.dv-csv-thumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 4px 2px 2px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: zoom-in;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.dv-csv-thumb-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+}
+
+.dv-csv-thumb {
+  height: 50px;
+  width: 68px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-desk);
+  flex-shrink: 0;
+  display: block;
+}
+
+.dv-csv-cell.is-image-comfy .dv-csv-thumb {
+  height: 72px;
+  width: 96px;
+}
+
+.dv-csv-thumb-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Gallery Grid View for Image Datasets */
+.dv-csv-gallery-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px 18px 36px;
+  background: var(--bg-desk);
+}
+
+.dv-csv-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.dv-csv-gallery-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}
+
+.dv-csv-gallery-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+.dv-csv-gallery-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hairline);
+  padding: 0;
+  cursor: zoom-in;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dv-csv-gallery-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dv-csv-gallery-rowtag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(4px);
+}
+
+.dv-csv-gallery-info {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dv-csv-gallery-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dv-csv-gallery-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dv-csv-gallery-more {
+  margin: 20px auto 0;
+  display: flex;
+  justify-content: center;
+}
+
+/* Full-Screen Dataset Image Lightbox */
+.dv-csv-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  background: rgba(12, 15, 22, 0.88);
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  gap: 12px;
+}
+
+.dv-csv-lightbox-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #f3f4f6;
+  flex-shrink: 0;
+}
+
+.dv-csv-lightbox-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.dv-csv-lightbox-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.dv-csv-lightbox-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(243, 244, 246, 0.85);
+}
+
+.dv-csv-lightbox-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dv-csv-lightbox-btn {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 110ms ease;
+}
+
+.dv-csv-lightbox-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.dv-csv-lightbox-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.dv-csv-lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.dv-csv-lightbox-img {
+  max-width: min(86vw, 1280px);
+  max-height: 72vh;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #14171d;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.dv-csv-lightbox-caption {
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(243, 244, 246, 0.9);
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  max-height: 112px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.dv-csv-lightbox-field {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.dv-csv-lightbox-field strong {
+  color: rgba(243, 244, 246, 0.62);
+  font-weight: 500;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.dv-csv-lightbox-field span {
+  font-family: var(--font-mono);
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .dv-csv-gallery-scroll {
+    padding: 10px 10px 32px;
+  }
+
+  .dv-csv-gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .dv-csv-lightbox-img {
+    max-width: 94vw;
+    max-height: 62vh;
+  }
+}
+
