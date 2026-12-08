@@ -40,6 +40,7 @@ const SHORTCUT_GROUPS: Array<{
       { label: 'Rotate image / Toggle Info / Eyedropper', keys: ['R', 'I', 'C'] },
       { label: 'Switch multi-page TIFF frames', keys: ['[ / ]'] },
       { label: '3D CAD views (Iso, Front, Top, Right, Left, Back)', keys: ['1 – 6', 'R'] },
+      { label: '3D center / frame visible object', keys: ['F'] },
     ],
   },
   {

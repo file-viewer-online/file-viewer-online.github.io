@@ -2424,6 +2424,15 @@
   color: var(--accent);
 }
 
+.dv-psd-layer-row.is-solo {
+  background: var(--accent-soft);
+}
+
+.dv-psd-layer-row.is-solo .dv-3d-part-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .dv-3d-canvas-host {
   position: absolute;
   inset: 0;

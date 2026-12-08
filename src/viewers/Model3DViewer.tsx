@@ -4,6 +4,7 @@ import {
   Axis3d,
   Box,
   Camera,
+  Crosshair,
   Download,
   Eye,
   EyeOff,
@@ -143,6 +144,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
 
   const controlsRef = useRef<{
     setView: (preset: ViewPreset) => void;
+    focusVisible: (animate?: boolean) => void;
     setUpAxis: (axis: 'z' | 'y') => void;
     setShading: (mode: ShadingMode) => void;
     setWireframe: (v: boolean) => void;
@@ -222,7 +224,10 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       else if (e.key === '4') controlsRef.current?.setView('right');
       else if (e.key === '5') controlsRef.current?.setView('left');
       else if (e.key === '6') controlsRef.current?.setView('back');
-      else if (e.key === 'r' || e.key === 'R') controlsRef.current?.setView('iso');
+      else if ((e.key === 'f' || e.key === 'F') && !e.shiftKey) {
+        e.preventDefault();
+        controlsRef.current?.focusVisible(true);
+      } else if (e.key === 'r' || e.key === 'R') controlsRef.current?.setView('iso');
       else if (e.key === ' ') {
         e.preventDefault();
         setAutoRotate((v) => !v);
@@ -608,9 +613,47 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       };
 
       let currentSphere = new THREE.Sphere();
+      const fullSceneBox = new THREE.Box3();
+      const fullSceneSphere = new THREE.Sphere();
       let currentHeight = 1;
       let currentClipEnabled = sliceEnabled;
       let currentClipPct = slicePct;
+
+      let cameraAnim: {
+        startPos: ThreeTypes.Vector3;
+        endPos: ThreeTypes.Vector3;
+        startTarget: ThreeTypes.Vector3;
+        endTarget: ThreeTypes.Vector3;
+        startTime: number;
+        duration: number;
+      } | null = null;
+
+      const cancelCameraAnim = () => {
+        cameraAnim = null;
+      };
+      controls.addEventListener('start', cancelCameraAnim);
+
+      const moveCameraTo = (
+        endPos: ThreeTypes.Vector3,
+        endTarget: ThreeTypes.Vector3,
+        smooth: boolean
+      ) => {
+        if (!smooth) {
+          cameraAnim = null;
+          camera.position.copy(endPos);
+          controls.target.copy(endTarget);
+          controls.update();
+          return;
+        }
+        cameraAnim = {
+          startPos: camera.position.clone(),
+          endPos,
+          startTarget: controls.target.clone(),
+          endTarget,
+          startTime: performance.now(),
+          duration: 260,
+        };
+      };
 
       const updateClipConstant = () => {
         if (!currentClipEnabled) {
@@ -620,12 +663,18 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         }
       };
 
-      const applyPreset = (preset: ViewPreset) => {
-        const radius = Math.max(currentSphere.radius, 0.5);
+      const updateCameraPlanes = (radius: number) => {
         const dist = radius * 2.4;
         camera.near = Math.max(0.001, dist / 2000);
         camera.far = Math.max(1000, dist * 50);
         camera.updateProjectionMatrix();
+        return dist;
+      };
+
+      const applyPreset = (preset: ViewPreset) => {
+        cameraAnim = null;
+        const radius = Math.max(currentSphere.radius, 0.05);
+        const dist = updateCameraPlanes(radius);
 
         const c = currentSphere.center;
         if (preset === 'front') {
@@ -645,9 +694,42 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         controls.update();
       };
 
+      const focusVisible = (smooth = true) => {
+        rootObj.updateMatrixWorld(true);
+        const visibleBox = new THREE.Box3();
+        for (const rec of meshRecords) {
+          if (!rec.obj.visible) continue;
+          visibleBox.expandByObject(rec.obj);
+        }
+
+        const targetBox = visibleBox.isEmpty() ? fullSceneBox : visibleBox;
+        if (targetBox.isEmpty()) {
+          currentSphere.copy(fullSceneSphere);
+          return;
+        }
+
+        targetBox.getBoundingSphere(currentSphere);
+        boundsBox.copy(targetBox);
+
+        const radius = Math.max(currentSphere.radius, 0.05);
+        const dist = updateCameraPlanes(radius);
+
+        // Preserve current orbit viewing direction while gliding smoothly to the centered target
+        const viewDir = camera.position.clone().sub(controls.target);
+        if (viewDir.lengthSq() < 1e-6) {
+          viewDir.set(0.72, 0.55, 0.72);
+        }
+        viewDir.normalize();
+
+        const endTarget = currentSphere.center.clone();
+        const endPos = endTarget.clone().addScaledVector(viewDir, dist);
+        moveCameraTo(endPos, endTarget, smooth);
+      };
+
       let gridHelperRef = grid;
 
       const orientAndFit = (axis: 'z' | 'y') => {
+        cameraAnim = null;
         rootObj.rotation.set(axis === 'z' ? -Math.PI / 2 : 0, 0, 0);
         rootObj.position.set(0, 0, 0);
         rootObj.updateMatrixWorld(true);
@@ -656,7 +738,9 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         const size = new THREE.Vector3();
         const center = new THREE.Vector3();
         if (box.isEmpty()) {
-          currentSphere.set(new THREE.Vector3(0, 0, 0), 2);
+          fullSceneBox.makeEmpty();
+          fullSceneSphere.set(new THREE.Vector3(0, 0, 0), 2);
+          currentSphere.copy(fullSceneSphere);
           currentHeight = 1;
           boundsBox.makeEmpty();
           axesHelper.scale.setScalar(0.2);
@@ -678,7 +762,9 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         rootObj.updateMatrixWorld(true);
 
         const fitted = new THREE.Box3().setFromObject(rootObj);
-        fitted.getBoundingSphere(currentSphere);
+        fullSceneBox.copy(fitted);
+        fitted.getBoundingSphere(fullSceneSphere);
+        currentSphere.copy(fullSceneSphere);
         const radius = Math.max(currentSphere.radius, 0.5);
         currentHeight = Math.max(size.y, 0.01);
 
@@ -748,8 +834,12 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         activeAction.play();
       }
 
+      let prevSoloId: string | null = null;
+      let prevVisibleCount = meshRecords.length;
+
       controlsRef.current = {
         setView: applyPreset,
+        focusVisible,
         setUpAxis: orientAndFit,
         setShading: (mode) => applyMaterialSettings(mode, currentWireframe, currentClipEnabled, currentClipPct),
         setWireframe: (wf) => applyMaterialSettings(currentShading, wf, currentClipEnabled, currentClipPct),
@@ -766,12 +856,26 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         setBg: applySceneBg,
         setClip: (enabled, pct) => applyMaterialSettings(currentShading, currentWireframe, enabled, pct),
         setPartVisibility: (hidden, solo) => {
+          let visibleCount = 0;
           for (const rec of meshRecords) {
-            if (solo !== null) {
-              rec.obj.visible = rec.id === solo;
-            } else {
-              rec.obj.visible = !hidden.has(rec.id);
-            }
+            const vis = solo !== null ? rec.id === solo : !hidden.has(rec.id);
+            rec.obj.visible = vis;
+            if (vis) visibleCount += 1;
+          }
+
+          const soloChanged = solo !== prevSoloId;
+          const narrowedToSingle = visibleCount === 1 && prevVisibleCount !== 1;
+          const restoredAll =
+            solo === null &&
+            hidden.size === 0 &&
+            prevVisibleCount < meshRecords.length &&
+            visibleCount === meshRecords.length;
+
+          prevSoloId = solo;
+          prevVisibleCount = visibleCount;
+
+          if (meshRecords.length > 1 && (soloChanged || narrowedToSingle || restoredAll)) {
+            focusVisible(true);
           }
         },
         setAnimation: (idx, playing) => {
@@ -812,6 +916,15 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         if (mixer && isPlayingAnim) {
           mixer.update(dt);
         }
+        if (cameraAnim) {
+          const rawT = Math.min(1, (now - cameraAnim.startTime) / cameraAnim.duration);
+          const eased = 1 - Math.pow(1 - rawT, 3);
+          camera.position.lerpVectors(cameraAnim.startPos, cameraAnim.endPos, eased);
+          controls.target.lerpVectors(cameraAnim.startTarget, cameraAnim.endTarget, eased);
+          if (rawT >= 1) {
+            cameraAnim = null;
+          }
+        }
         controls.update();
         renderer.render(scene, camera);
       };
@@ -819,6 +932,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
 
       cleanupScene = () => {
         controlsRef.current = null;
+        controls.removeEventListener('start', cancelCameraAnim);
         controls.dispose();
         const disposedTextures = new Set<ThreeTypes.Texture>();
         const disposeMaterial = (mat: ThreeTypes.Material) => {
@@ -1136,7 +1250,10 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
                 const isVisible = soloPartId !== null ? soloPartId === p.id : !hiddenPartIds.has(p.id);
                 const isSolo = soloPartId === p.id;
                 return (
-                  <div key={p.id} className={`dv-psd-layer-row ${isVisible ? '' : 'is-hidden'}`}>
+                  <div
+                    key={p.id}
+                    className={`dv-psd-layer-row ${isVisible ? '' : 'is-hidden'} ${isSolo ? 'is-solo' : ''}`}
+                  >
                     <button
                       type="button"
                       className="dv-3d-eye-btn"
@@ -1150,7 +1267,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
                       type="button"
                       className="dv-3d-part-name"
                       onClick={() => setSoloPartId((cur) => (cur === p.id ? null : p.id))}
-                      title={`Click to ${isSolo ? 'exit solo' : 'solo'} ${p.name}`}
+                      title={`Click to ${isSolo ? 'exit solo' : 'solo & center'} ${p.name}`}
                     >
                       {p.name}
                     </button>
@@ -1210,7 +1327,17 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
               <button
                 type="button"
                 className="dv-btn dv-btn--icon"
+                onClick={() => controlsRef.current?.focusVisible(true)}
+                aria-label="Center visible object"
+                title="Center visible object (F)"
+              >
+                <Crosshair size={13} />
+              </button>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
                 onClick={() => controlsRef.current?.setView('iso')}
+                aria-label="Reset camera"
                 title="Reset camera (R)"
               >
                 <RotateCcw size={13} />
