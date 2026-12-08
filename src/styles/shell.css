@@ -121,6 +121,32 @@
   opacity: 1;
 }
 
+.dv-tab-add {
+  width: 28px;
+  height: 28px;
+  margin-left: 2px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.dv-tab-add:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.dv-tab-add.is-active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-hairline);
+}
+
 .dv-topbar-actions {
   display: flex;
   align-items: center;
@@ -702,6 +728,10 @@
   .dv-tab-close {
     width: 24px;
     height: 24px;
+  }
+
+  .dv-tab-add {
+    display: none;
   }
 
   .dv-brand-text {

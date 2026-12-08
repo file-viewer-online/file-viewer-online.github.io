@@ -1,4 +1,4 @@
-import { Command, FilePlus2, FileText, Moon, PanelTopClose, Sun, X } from 'lucide-react';
+import { Command, FilePlus2, FileText, Moon, PanelTopClose, Plus, Sun, X } from 'lucide-react';
 import type { OpenFileTab, ThemeMode } from '../types';
 import { FormatBadge } from './FormatBadge';
 
@@ -82,6 +82,16 @@ export function TopBar({
                   </div>
                 );
               })}
+
+              <button
+                type="button"
+                className={`dv-tab-add ${activeTabId === null ? 'is-active' : ''}`}
+                onClick={() => onSelectTab(null)}
+                aria-label="New tab"
+                title="Open another file in a new tab"
+              >
+                <Plus size={14} strokeWidth={2} />
+              </button>
             </div>
           </>
         )}
