@@ -1,4 +1,4 @@
-import { Command, FilePlus2, FileText, Moon, PanelTopClose, Plus, Sun, X } from 'lucide-react';
+import { Command, FilePlus2, Moon, PanelTopClose, Plus, Sun, X } from 'lucide-react';
 import type { OpenFileTab, ThemeMode } from '../types';
 import { FormatBadge } from './FormatBadge';
 
@@ -32,9 +32,29 @@ export function TopBar({
           type="button"
           className="dv-brand"
           onClick={() => onSelectTab(null)}
-          title="Home"
+          title="File Viewer Online — Home"
         >
-          <FileText className="dv-brand-icon" size={17} strokeWidth={1.8} aria-hidden="true" />
+          <svg
+            className="dv-brand-icon"
+            width="20"
+            height="20"
+            viewBox="0 0 32 32"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect width="32" height="32" rx="8" fill="#126BCF" />
+            <path
+              d="M10 7.5h8.2L23 12.3V23a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 9 23V9A1.5 1.5 0 0 1 10.5 7.5Z"
+              fill="#FFFFFF"
+            />
+            <path d="M18 7.5V12.5h5" fill="#DFE3EA" />
+            <path
+              d="M12.5 16h7M12.5 19.5h5"
+              stroke="#126BCF"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
           <span className="dv-brand-text">File Viewer</span>
         </button>
 
