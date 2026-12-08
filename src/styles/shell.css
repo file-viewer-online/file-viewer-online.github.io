@@ -780,7 +780,8 @@
 
 /* Focus Mode (Hidden Header + Toolbar) & Collapsible Sidebar Controls */
 .dv-app.is-header-hidden .dv-topbar,
-.dv-app.is-header-hidden .dv-toolbar {
+.dv-app.is-header-hidden .dv-toolbar,
+.dv-app.is-header-hidden .dv-blend-bar {
   display: none !important;
 }
 

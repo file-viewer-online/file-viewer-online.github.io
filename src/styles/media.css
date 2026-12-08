@@ -2458,6 +2458,21 @@
   gap: 6px;
 }
 
+.dv-app.is-header-hidden .dv-3d-hud-top {
+  top: max(10px, env(safe-area-inset-top));
+  right: max(124px, calc(env(safe-area-inset-right) + 124px));
+}
+
+@media (max-width: 768px) {
+  .dv-app.is-header-hidden .dv-3d-hud-top {
+    top: max(56px, calc(env(safe-area-inset-top) + 46px));
+    right: max(12px, env(safe-area-inset-right));
+    max-width: calc(100% - 24px);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
+
 .dv-3d-hud-slice,
 .dv-3d-hud-anim {
   position: absolute;
