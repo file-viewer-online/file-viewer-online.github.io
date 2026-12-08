@@ -61,6 +61,9 @@ const EXT_MAP: Record<string, FileKind> = {
   '3ds': 'model3d',
   gcode: 'model3d',
   gco: 'model3d',
+  blend: 'model3d',
+  blend1: 'model3d',
+  blend2: 'model3d',
 
   // Logs
   log: 'log',
@@ -673,6 +676,10 @@ export function getMimeType(filename: string, kind: FileKind): string {
     case 'gcode':
     case 'gco':
       return 'text/x.gcode;charset=utf-8';
+    case 'blend':
+    case 'blend1':
+    case 'blend2':
+      return 'application/x-blender';
     case 'html':
     case 'htm':
       return 'text/html;charset=utf-8';
@@ -736,6 +743,18 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
         ? 'PRC Book'
         : 'MOBI Book';
     return { kind: 'epub', detectedEncoding: label };
+  }
+
+  // Blender (.blend / .blend1 / .blend2): raw BLENDER, Zstd (3.0+), or Gzip (2.x)
+  const isBlendExt = ext === 'blend' || ext === 'blend1' || ext === 'blend2';
+  if (asciiAt(head, 0, 7) === 'BLENDER') {
+    return { kind: 'model3d', detectedEncoding: 'Blender Scene' };
+  }
+  if (isBlendExt && hasBytes(head, [0x28, 0xb5, 0x2f, 0xfd])) {
+    return { kind: 'model3d', detectedEncoding: 'Blender Scene (Zstd)' };
+  }
+  if (isBlendExt && hasBytes(head, [0x1f, 0x8b])) {
+    return { kind: 'model3d', detectedEncoding: 'Blender Scene (Gzip)' };
   }
 
   // GZIP / TAR archives
@@ -947,7 +966,7 @@ export const FORMAT_META: Record<
   har: { label: 'HTTP Archive (.har)', shortLabel: 'HAR', description: 'Browser network trace inspector' },
   sqlite: { label: 'SQLite Database', shortLabel: 'SQLITE', description: 'Local SQLite browser & query runner' },
   font: { label: 'Font Specimen', shortLabel: 'FONT', description: 'TTF, OTF, WOFF & WOFF2 font preview' },
-  model3d: { label: '3D Model (.3mf/.stl/.obj/.glb/.fbx/.usdz/.dae/.3ds/.gcode)', shortLabel: '3D', description: 'Interactive Three.js 3D viewport' },
+  model3d: { label: '3D Model (.3mf/.stl/.obj/.glb/.fbx/.usdz/.dae/.3ds/.gcode/.blend)', shortLabel: '3D', description: 'Interactive Three.js 3D viewport' },
   psd: { label: 'Photoshop (.psd)', shortLabel: 'PSD', description: 'Photoshop composite preview & layer tree' },
   image: { label: 'Image / RAW / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, GIF, TIFF, Camera RAW and SVG' },
   audio: { label: 'Audio', shortLabel: 'AUD', description: 'MP3, WAV, OGG, M4A, FLAC and AAC' },

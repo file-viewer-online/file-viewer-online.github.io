@@ -117,7 +117,7 @@ export function LandingView({
             continuous-scroll EPUB/MOBI/AZW3/FB2 reader, collapsible XMind trees, and Jupyter notebooks.
           </li>
           <li>
-            <strong>Design, Camera RAW, 3D Models &amp; Fonts (.psd, .raw, .dng, .cr2, .cr3, .nef, .arw, .tif, .3mf, .stl, .obj, .glb, .fbx, .usdz, .dae, .3ds, .gcode, .ttf, .otf, .woff2).</strong>{' '}
+            <strong>Design, Camera RAW, 3D Models &amp; Fonts (.psd, .raw, .dng, .cr2, .cr3, .nef, .arw, .tif, .3mf, .stl, .obj, .glb, .fbx, .usdz, .dae, .3ds, .gcode, .blend, .ttf, .otf, .woff2).</strong>{' '}
             PSD composite &amp; layer breakdown, embedded RAW/TIFF previews, interactive WebGL 3D orbit
             viewer, and live font waterfall specimens.
           </li>

@@ -163,7 +163,6 @@ const BLOCKED_PROPRIETARY_EXTS = new Set([
   'sketch',
   'fig',
   'xd',
-  'blend',
   'dwg',
   'heic',
   'heif',
@@ -239,6 +238,9 @@ const MODEL_SQLITE_EXTS = new Set([
   '3ds',
   'gcode',
   'gco',
+  'blend',
+  'blend1',
+  'blend2',
   'sqlite',
   'sqlite3',
   'db',
@@ -295,6 +297,9 @@ const ZERO_COPY_EXTS = new Set([
   '3ds',
   'gcode',
   'gco',
+  'blend',
+  'blend1',
+  'blend2',
   'csv',
   'tsv',
 ]);
@@ -449,10 +454,14 @@ function hasSupportedBinaryMagic(bytes: Uint8Array, ext: string): boolean {
     return true;
   }
 
-  // 3D binary formats: glTF (.glb), binary FBX, USD Crate (.usdc/.usd), 3DS, PLY, binary STL
+  // 3D binary formats: glTF (.glb), binary FBX, USD Crate (.usdc/.usd), 3DS, Blender (.blend), PLY, binary STL
   if (asciiAt(bytes, 0, 4) === 'glTF') return true;
   if (asciiAt(bytes, 0, 18) === 'Kaydara FBX Binary') return true;
   if (asciiAt(bytes, 0, 8) === 'PXR-USDC') return true;
+  if (asciiAt(bytes, 0, 7) === 'BLENDER') return true;
+  if ((ext === 'blend' || ext === 'blend1' || ext === 'blend2') && matchBytesAt(bytes, 0, [0x28, 0xb5, 0x2f, 0xfd])) {
+    return true;
+  }
   if (ext === '3ds' && matchBytesAt(bytes, 0, [0x4d, 0x4d])) return true;
   if (ext === 'stl' || ext === 'ply' || ext === 'fbx' || ext === 'usdc' || ext === 'usd' || ext === '3ds') return true;
 
@@ -569,6 +578,7 @@ export function validateFileHeader(name: string, headBytes: Uint8Array): FileVal
     return { status: 'block', reason: 'XZ archives are not supported.' };
   }
   if (matchBytesAt(headBytes, 0, [0x28, 0xb5, 0x2f, 0xfd])) {
+    if (ext === 'blend' || ext === 'blend1' || ext === 'blend2') return { status: 'ok' };
     return { status: 'block', reason: 'ZSTD archives are not supported.' };
   }
 

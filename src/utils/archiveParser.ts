@@ -84,6 +84,9 @@ export function inferKindFromPath(path: string): FileKind {
     case '3ds':
     case 'gcode':
     case 'gco':
+    case 'blend':
+    case 'blend1':
+    case 'blend2':
       return 'model3d';
     case 'log':
     case 'out':

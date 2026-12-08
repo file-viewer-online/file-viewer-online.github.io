@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from 'react';
 import type * as ThreeTypes from 'three';
 import type { ViewerProps } from '../types';
 import { getTabArrayBuffer, getTabBlob } from '../types';
+import type { BlendSceneInfo } from '../utils/blendParser';
 import { downloadBlob, stripExtension } from '../utils/clipboard';
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
@@ -43,6 +44,30 @@ interface PartItem {
   name: string;
   count: number;
   unit: 't' | 's' | 'p';
+}
+
+interface BlendBannerState {
+  info: BlendSceneInfo;
+  thumbUrl: string | null;
+}
+
+function rgbaThumbnailToDataUrl(
+  thumb: { width: number; height: number; rgba: Uint8ClampedArray } | null
+): string | null {
+  if (!thumb) return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = thumb.width;
+    canvas.height = thumb.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const imgData = ctx.createImageData(thumb.width, thumb.height);
+    imgData.data.set(thumb.rgba);
+    ctx.putImageData(imgData, 0, 0);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
 }
 
 // 1x1 opaque white PNG used when standalone .dae/.3ds files reference missing sibling textures
@@ -80,12 +105,22 @@ function unitShortLabel(unit: string): string {
 export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
   const ext = (tab.name.split('/').pop() ?? '').toLowerCase().split('.').pop() ?? '';
   const defaultUpAxis: 'z' | 'y' =
-    ext === '3mf' || ext === 'stl' || ext === '3ds' || ext === 'gcode' || ext === 'gco' ? 'z' : 'y';
+    ext === '3mf' ||
+    ext === 'stl' ||
+    ext === '3ds' ||
+    ext === 'gcode' ||
+    ext === 'gco' ||
+    ext === 'blend' ||
+    ext === 'blend1' ||
+    ext === 'blend2'
+      ? 'z'
+      : 'y';
 
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<ModelStats | null>(null);
+  const [blendBanner, setBlendBanner] = useState<BlendBannerState | null>(null);
   const [parts, setParts] = useState<PartItem[]>([]);
   const [hiddenPartIds, setHiddenPartIds] = useState<Set<string>>(() => new Set());
   const [soloPartId, setSoloPartId] = useState<string | null>(null);
@@ -209,6 +244,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
     setLoading(true);
     setError(null);
     setStats(null);
+    setBlendBanner(null);
     setParts([]);
     setAnimClips([]);
     setShowParts(false);
@@ -380,6 +416,15 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         });
         toRemove.forEach((o) => o.parent?.remove(o));
         rootObj = gcodeGroup;
+      } else if (ext === 'blend' || ext === 'blend1' || ext === 'blend2') {
+        const { parseBlendToThreeGroup } = await import('../utils/blendParser');
+        const parsedBlend = await parseBlendToThreeGroup(THREE, buffer);
+        if (cancelled) return;
+        rootObj = parsedBlend.group;
+        setBlendBanner({
+          info: parsedBlend.info,
+          thumbUrl: rgbaThumbnailToDataUrl(parsedBlend.info.thumbnail),
+        });
       } else {
         throw new Error(`Unsupported 3D format: .${ext}`);
       }
@@ -610,6 +655,22 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         const box = new THREE.Box3().setFromObject(rootObj);
         const size = new THREE.Vector3();
         const center = new THREE.Vector3();
+        if (box.isEmpty()) {
+          currentSphere.set(new THREE.Vector3(0, 0, 0), 2);
+          currentHeight = 1;
+          boundsBox.makeEmpty();
+          axesHelper.scale.setScalar(0.2);
+          updateClipConstant();
+          applyPreset('iso');
+          setStats({
+            vertices: 0,
+            triangles: 0,
+            segments: 0,
+            dims: [0, 0, 0],
+            unitSuffix,
+          });
+          return;
+        }
         box.getSize(size);
         box.getCenter(center);
 
@@ -977,6 +1038,57 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         </div>
       )}
 
+      {blendBanner && !error && (
+        <div className="dv-blend-bar" role="status">
+          {blendBanner.thumbUrl && (
+            <img
+              className="dv-blend-thumb"
+              src={blendBanner.thumbUrl}
+              alt="Blender file thumbnail"
+              title="Embedded Blender preview thumbnail"
+            />
+          )}
+          <span className="dv-blend-badge">
+            Blender {blendBanner.info.version}
+            {blendBanner.info.compression !== 'None' ? ` · ${blendBanner.info.compression}` : ''}
+          </span>
+          <span className="dv-blend-summary">
+            {[
+              `${blendBanner.info.meshObjects} ${blendBanner.info.meshObjects === 1 ? 'mesh' : 'meshes'}`,
+              blendBanner.info.cameras > 0
+                ? `${blendBanner.info.cameras} ${blendBanner.info.cameras === 1 ? 'camera' : 'cameras'}`
+                : '',
+              blendBanner.info.lights > 0
+                ? `${blendBanner.info.lights} ${blendBanner.info.lights === 1 ? 'light' : 'lights'}`
+                : '',
+              blendBanner.info.materials > 0
+                ? `${blendBanner.info.materials} ${blendBanner.info.materials === 1 ? 'material' : 'materials'}`
+                : '',
+              blendBanner.info.packedImages > 0
+                ? `${blendBanner.info.packedImages} packed ${blendBanner.info.packedImages === 1 ? 'image' : 'images'}`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          {(blendBanner.info.hasGeometryNodes ||
+            blendBanner.info.modifierCount > 0 ||
+            blendBanner.info.meshObjects === 0) && (
+            <span className="dv-blend-note">
+              {blendBanner.info.meshObjects === 0
+                ? 'No static meshes — export .glb or .usdz in Blender for full scene'
+                : blendBanner.info.hasGeometryNodes
+                ? `Base mesh preview · Geometry Nodes / ${blendBanner.info.modifierCount} modifier${
+                    blendBanner.info.modifierCount === 1 ? '' : 's'
+                  } not evaluated`
+                : `Base mesh preview · ${blendBanner.info.modifierCount} unapplied modifier${
+                    blendBanner.info.modifierCount === 1 ? '' : 's'
+                  } not evaluated`}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="dv-3d-main">
         {!showParts && parts.length > 0 && (
           <button
@@ -1061,6 +1173,22 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
               <div className="dv-state-box">
                 <div className="dv-spinner" />
                 <span>Loading 3D viewport…</span>
+              </div>
+            </div>
+          )}
+
+          {!loading && !error && blendBanner && blendBanner.info.meshObjects === 0 && (
+            <div className="dv-3d-overlay">
+              <div className="dv-blend-empty-card">
+                {blendBanner.thumbUrl && (
+                  <img src={blendBanner.thumbUrl} alt="Embedded Blender scene thumbnail" />
+                )}
+                <strong>Blender {blendBanner.info.version} Scene</strong>
+                <p>
+                  This .blend file contains no static mesh objects (it may use curves, grease pencil,
+                  linked assets, or Geometry Nodes). Export as .glb or .usdz in Blender for a full 3D
+                  preview.
+                </p>
               </div>
             </div>
           )}
