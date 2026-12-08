@@ -29,6 +29,7 @@ const SHORTCUT_GROUPS: Array<{
     items: [
       { label: 'Edit CSV / Excel cell & undo', keys: ['Double-click', '⌘/Ctrl+Z'] },
       { label: 'Go to line in Code view', keys: ['⌘ / Ctrl', 'G'] },
+      { label: 'Format / beautify code (Raw toggle)', keys: ['Shift+Alt+F'] },
       { label: 'Select line range in Code view', keys: ['Shift', 'Click line #'] },
       { label: 'Step next / previous Notebook cell', keys: ['J / K'] },
     ],

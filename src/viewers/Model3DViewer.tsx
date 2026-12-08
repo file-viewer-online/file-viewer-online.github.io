@@ -245,6 +245,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
     let rafId = 0;
     let resizeObs: ResizeObserver | null = null;
     let cleanupScene: (() => void) | null = null;
+    const abortCtrl = new AbortController();
 
     setLoading(true);
     setError(null);
@@ -255,6 +256,12 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
     setShowParts(false);
 
     (async () => {
+      // Yield one paint frame so switching tabs updates the active tab & spinner immediately
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+      if (cancelled) return;
+
       const [THREE, { OrbitControls }, buffer] = await Promise.all([
         import('three'),
         import('three/examples/jsm/controls/OrbitControls.js'),
@@ -423,7 +430,9 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         rootObj = gcodeGroup;
       } else if (ext === 'blend' || ext === 'blend1' || ext === 'blend2') {
         const { parseBlendToThreeGroup } = await import('../utils/blendParser');
-        const parsedBlend = await parseBlendToThreeGroup(THREE, buffer);
+        const parsedBlend = await parseBlendToThreeGroup(THREE, buffer, {
+          signal: abortCtrl.signal,
+        });
         if (cancelled) return;
         rootObj = parsedBlend.group;
         setBlendBanner({
@@ -470,18 +479,30 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.0;
 
-      const { RoomEnvironment } = await import('three/examples/jsm/environments/RoomEnvironment.js');
-      const roomEnv = new RoomEnvironment();
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      const envRT = pmrem.fromScene(roomEnv, 0.04);
-      roomEnv.dispose();
-      if (cancelled) {
-        envRT.dispose();
-        pmrem.dispose();
-        renderer.dispose();
-        return;
-      }
-      scene.environment = envRT.texture;
+      let pmrem: ThreeTypes.PMREMGenerator | null = null;
+      let envRT: ThreeTypes.WebGLRenderTarget | null = null;
+      const envTimerId = window.setTimeout(() => {
+        if (cancelled) return;
+        void import('three/examples/jsm/environments/RoomEnvironment.js')
+          .then(({ RoomEnvironment }) => {
+            if (cancelled) return;
+            const roomEnv = new RoomEnvironment();
+            pmrem = new THREE.PMREMGenerator(renderer);
+            envRT = pmrem.fromScene(roomEnv, 0.04);
+            roomEnv.dispose();
+            if (cancelled) {
+              envRT.dispose();
+              pmrem.dispose();
+              envRT = null;
+              pmrem = null;
+              return;
+            }
+            scene.environment = envRT.texture;
+          })
+          .catch(() => {
+            // Optional IBL environment — studio light rig remains active
+          });
+      }, 60);
 
       // Mount solely inside the dedicated childless canvas host
       while (host.firstChild) {
@@ -970,10 +991,16 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
         (gridHelperRef.material as ThreeTypes.Material).dispose();
         boxHelper.dispose();
         axesHelper.dispose();
+        window.clearTimeout(envTimerId);
         scene.environment = null;
-        envRT.dispose();
-        pmrem.dispose();
+        envRT?.dispose();
+        pmrem?.dispose();
         renderer.dispose();
+        try {
+          renderer.getContext()?.getExtension('WEBGL_lose_context')?.loseContext();
+        } catch {
+          // Ignore if context is already lost
+        }
         if (renderer.domElement.parentNode === host) {
           host.removeChild(renderer.domElement);
         }
@@ -986,6 +1013,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
 
     return () => {
       cancelled = true;
+      abortCtrl.abort();
       if (rafId) window.cancelAnimationFrame(rafId);
       resizeObs?.disconnect();
       cleanupScene?.();

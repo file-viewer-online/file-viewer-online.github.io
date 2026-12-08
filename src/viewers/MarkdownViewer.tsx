@@ -26,6 +26,11 @@ import { renderMarkdown } from '../utils/markdownRenderer';
 
 type MdMode = 'preview' | 'raw';
 
+const markdownRenderCache = new WeakMap<
+  ArrayBuffer,
+  Map<string, ReturnType<typeof renderMarkdown>>
+>();
+
 export default function MarkdownViewer({
   tab,
   onChangeKind,
@@ -51,7 +56,18 @@ export default function MarkdownViewer({
     [tab.buffer, tab.encoding]
   );
 
-  const rendered = useMemo(() => renderMarkdown(decoded.text), [decoded.text]);
+  const rendered = useMemo(() => {
+    let byEnc = markdownRenderCache.get(tab.buffer);
+    const cached = byEnc?.get(tab.encoding);
+    if (cached) return cached;
+    const result = renderMarkdown(decoded.text);
+    if (!byEnc) {
+      byEnc = new Map();
+      markdownRenderCache.set(tab.buffer, byEnc);
+    }
+    byEnc.set(tab.encoding, result);
+    return result;
+  }, [tab.buffer, tab.encoding, decoded.text]);
 
   useEffect(() => {
     setActiveHeadingId(rendered.headings[0]?.id ?? null);

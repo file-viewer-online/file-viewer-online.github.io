@@ -15,8 +15,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **3D Smooth Center / Frame Selected & Visible Objects**:
   - Soloing a part in the `Parts` sidebar (or hiding siblings down to a single visible object) smoothly glides the camera and `OrbitControls` target to frame that object dead-center, updating bounding box & camera presets (`Iso / Front / Top / Right / Left / Back`) around it; exiting Solo or clicking `Show all` smoothly reframes the full scene.
   - Added a dedicated **Center visible object** crosshair button in the viewport HUD and `F` shortcut (keeping `Shift+F` reserved for Focus mode), with active-row highlighting for the soloed part and instant animation cancellation on manual orbit drag.
+- **Multi-Language Code Formatter (`Format` / `Formatted`)**:
+  - One-click non-blocking Web Worker beautifier in `CodeViewer` (`Shift+Alt+F`) supporting JavaScript, TypeScript, JSX/TSX, CSS/SCSS/LESS, HTML/XML/SVG, JSON/JSONC, SQL, and C-like brace languages via lazy-loaded `js-beautify` plus a built-in SQL formatter.
+  - Automatic minified-file detection highlights the `Format` action on single-line or bundled `.js` / `.css` files, caches formatted output per tab across switches, and wires Search, Go to Line, Symbol Outline, Copy, and Download to the formatted view.
 
 ### Fixed
+- **Smooth, Instant Tab Switching Across All Viewers (Including `.blend` & Minified Code)**:
+  - Decoupled active-tab tracking (`localStorage`) from heavy IndexedDB session persistence so clicking between tabs no longer re-serializes up to 20 MB of `ArrayBuffer`s on the main thread.
+  - Moved `.blend` decompression and SDNA parsing into a dedicated Web Worker (`blendWorker.ts`) with `WeakMap` parsed-scene caching, `AbortController` cancellation on tab switch, 1-frame paint yield before heavy 3D setup, and explicit `WEBGL_lose_context` cleanup on unmount.
+  - Deferred `CodeViewer` syntax highlighting off the synchronous render path with an LRU cache and oversized-minified-line guard, and added `WeakMap` caching to `decodeBuffer` and `MarkdownViewer` so returning to visited tabs is instant.
 - **PDF Reader Blank Pages on Scanned & CJK PDFs**: Bundled `pdfjs-dist` local runtime decoders (`wasmUrl`: `jbig2.wasm` for 1-bit monochrome scans, `openjpeg.wasm` for JPEG 2000 scans, `qcms_bg.wasm` + `iccUrl`), Adobe CJK `cmaps` (`cMapUrl` + `cMapPacked`), and `standard_fonts` (`standardFontDataUrl` + `useSystemFonts: true`) via a Vite build/dev plugin—all fetched strictly on demand with zero initial bundle overhead. Also added a `4096 px` max canvas edge safeguard for high-DPI zoomed scans.
 - **3D Viewer Shading & Wireframe State**: Fixed a stale closure in `Model3DViewer` where toggling `Wire` or `Slice` could revert `Clay`/`Normals` shading back to `Lit`, and added complete GPU texture disposal on tab switch/unmount.
 

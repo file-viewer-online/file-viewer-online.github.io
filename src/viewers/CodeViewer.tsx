@@ -14,13 +14,20 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Wand2,
   WrapText,
   X,
 } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob } from '../utils/clipboard';
+import {
+  canFormatLanguage,
+  FORMAT_MAX_CHARS,
+  formatCodeAsync,
+  isLikelyMinified,
+} from '../utils/codeFormatter';
 import { decodeBuffer } from '../utils/encoding';
 import { detectCodeLanguage } from '../utils/fileDetect';
 import { formatNumber } from '../utils/formatBytes';
@@ -28,6 +35,34 @@ import { highlightMatches } from '../utils/highlightText';
 import { hljs } from '../utils/hljs';
 
 const HIGHLIGHT_CHAR_LIMIT = 400_000;
+const HIGHLIGHT_MAX_LINE_LEN = 8_000;
+const HIGHLIGHT_CACHE_MAX = 14;
+
+const highlightLruCache = new Map<string, string[]>();
+const formattedCodeCache = new WeakMap<ArrayBuffer, Map<string, string>>();
+const formattedTabIds = new Set<string>();
+
+function getHighlightCacheKey(text: string, language: string): string {
+  return `${language}:${text.length}:${text.slice(0, 80)}:${text.slice(-80)}`;
+}
+
+function putHighlightCache(key: string, lines: string[]): void {
+  if (highlightLruCache.has(key)) {
+    highlightLruCache.delete(key);
+  } else if (highlightLruCache.size >= HIGHLIGHT_CACHE_MAX) {
+    const oldest = highlightLruCache.keys().next().value;
+    if (oldest !== undefined) highlightLruCache.delete(oldest);
+  }
+  highlightLruCache.set(key, lines);
+}
+
+function hasOversizedLine(lines: string[]): boolean {
+  const cap = Math.min(lines.length, 80);
+  for (let i = 0; i < cap; i += 1) {
+    if (lines[i].length > HIGHLIGHT_MAX_LINE_LEN) return true;
+  }
+  return false;
+}
 
 interface CodeSymbol {
   line: number; // 0-based
@@ -142,24 +177,48 @@ export default function CodeViewer({
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [wrapLines, setWrapLines] = useState(false);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const gotoRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    setViewMode(isHtml ? 'preview' : 'source');
-    setViewport('full');
-    setSelectedRange(null);
-    setGotoInput('');
-  }, [tab.id, isHtml]);
-
   const decoded = useMemo(
     () => decodeBuffer(tab.buffer, tab.encoding),
     [tab.buffer, tab.encoding]
   );
 
   const language = useMemo(() => detectCodeLanguage(tab.name), [tab.name]);
+  const formatCacheKey = `${tab.encoding}:${language}`;
+  const canFormat = useMemo(
+    () => canFormatLanguage(language) && decoded.text.length <= FORMAT_MAX_CHARS,
+    [language, decoded.text.length]
+  );
 
-  const rawLines = useMemo(() => {
+  const [formattedText, setFormattedText] = useState<string | null>(() => {
+    if (!formattedTabIds.has(tab.id)) return null;
+    return formattedCodeCache.get(tab.buffer)?.get(formatCacheKey) ?? null;
+  });
+  const [isFormatted, setIsFormatted] = useState<boolean>(() => {
+    if (!formattedTabIds.has(tab.id)) return false;
+    return Boolean(formattedCodeCache.get(tab.buffer)?.get(formatCacheKey));
+  });
+  const [isFormatting, setIsFormatting] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const gotoRef = useRef<HTMLInputElement>(null);
+  const formatAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setViewMode(isHtml ? 'preview' : 'source');
+    setViewport('full');
+    setSelectedRange(null);
+    setGotoInput('');
+    const cachedFmt = formattedCodeCache.get(tab.buffer)?.get(formatCacheKey) ?? null;
+    setFormattedText(cachedFmt);
+    setIsFormatted(Boolean(cachedFmt && formattedTabIds.has(tab.id)));
+    setIsFormatting(false);
+    return () => {
+      formatAbortRef.current?.abort();
+      formatAbortRef.current = null;
+    };
+  }, [tab.id, tab.buffer, formatCacheKey, isHtml]);
+
+  const originalLines = useMemo(() => {
     const split = decoded.text.split(/\r?\n/);
     if (split.length > 1 && split[split.length - 1] === '') {
       split.pop();
@@ -167,28 +226,136 @@ export default function CodeViewer({
     return split;
   }, [decoded.text]);
 
-  const symbols = useMemo(() => {
-    if (decoded.text.length > 600_000) return [];
-    return extractCodeSymbols(rawLines, language);
-  }, [rawLines, language, decoded.text.length]);
+  const likelyMinified = useMemo(
+    () => canFormat && isLikelyMinified(decoded.text, originalLines),
+    [canFormat, decoded.text, originalLines]
+  );
 
-  const highlightedLines = useMemo(() => {
+  const activeText = isFormatted && formattedText !== null ? formattedText : decoded.text;
+
+  const rawLines = useMemo(() => {
+    if (!isFormatted || formattedText === null) return originalLines;
+    const split = formattedText.split(/\r?\n/);
+    if (split.length > 1 && split[split.length - 1] === '') {
+      split.pop();
+    }
+    return split;
+  }, [isFormatted, formattedText, originalLines]);
+
+  const symbols = useMemo(() => {
+    if (activeText.length > 600_000) return [];
+    return extractCodeSymbols(rawLines, language);
+  }, [rawLines, language, activeText.length]);
+
+  const highlightCacheKey = useMemo(
+    () => getHighlightCacheKey(activeText, language),
+    [activeText, language]
+  );
+
+  const [highlightedState, setHighlightedState] = useState<{
+    key: string;
+    lines: string[];
+  } | null>(() => {
+    const cached = highlightLruCache.get(highlightCacheKey);
+    return cached ? { key: highlightCacheKey, lines: cached } : null;
+  });
+
+  // Deferred, non-blocking syntax highlighting with LRU cache and huge-minified-line guard
+  useEffect(() => {
     if (
       viewMode === 'preview' ||
       deferredQuery.trim() ||
       language === 'plaintext' ||
-      decoded.text.length > HIGHLIGHT_CHAR_LIMIT ||
+      activeText.length > HIGHLIGHT_CHAR_LIMIT ||
+      hasOversizedLine(rawLines) ||
       !hljs.getLanguage(language)
     ) {
-      return null;
+      return;
     }
+
+    const cached = highlightLruCache.get(highlightCacheKey);
+    if (cached) {
+      setHighlightedState((prev) =>
+        prev?.key === highlightCacheKey ? prev : { key: highlightCacheKey, lines: cached }
+      );
+      return;
+    }
+
+    let cancelled = false;
+    const timerId = window.setTimeout(() => {
+      if (cancelled) return;
+      try {
+        const html = hljs.highlight(activeText, { language }).value;
+        const lines = splitHighlightedLines(html);
+        putHighlightCache(highlightCacheKey, lines);
+        if (!cancelled) {
+          setHighlightedState({ key: highlightCacheKey, lines });
+        }
+      } catch {
+        // Leave plain text rendering if highlight.js fails
+      }
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [activeText, rawLines, language, deferredQuery, viewMode, highlightCacheKey]);
+
+  const highlightedLines =
+    !deferredQuery.trim() && highlightedState?.key === highlightCacheKey
+      ? highlightedState.lines
+      : null;
+
+  const handleToggleFormat = useCallback(async () => {
+    if (!canFormat || isFormatting) return;
+
+    if (isFormatted) {
+      formattedTabIds.delete(tab.id);
+      setIsFormatted(false);
+      setSelectedRange(null);
+      return;
+    }
+
+    const cached = formattedCodeCache.get(tab.buffer)?.get(formatCacheKey);
+    if (cached !== undefined) {
+      formattedTabIds.add(tab.id);
+      setFormattedText(cached);
+      setIsFormatted(true);
+      setSelectedRange(null);
+      return;
+    }
+
+    formatAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    formatAbortRef.current = ctrl;
+    setIsFormatting(true);
+
     try {
-      const html = hljs.highlight(decoded.text, { language }).value;
-      return splitHighlightedLines(html);
-    } catch {
-      return null;
+      const formatted = await formatCodeAsync(decoded.text, language, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+
+      let byKey = formattedCodeCache.get(tab.buffer);
+      if (!byKey) {
+        byKey = new Map();
+        formattedCodeCache.set(tab.buffer, byKey);
+      }
+      byKey.set(formatCacheKey, formatted);
+      formattedTabIds.add(tab.id);
+      setFormattedText(formatted);
+      setIsFormatted(true);
+      setSelectedRange(null);
+      onNotify(`Formatted ${language}`);
+    } catch (err) {
+      if (ctrl.signal.aborted) return;
+      onNotify(err instanceof Error ? err.message : 'Failed to format code', 'warn');
+    } finally {
+      if (formatAbortRef.current === ctrl) {
+        formatAbortRef.current = null;
+        setIsFormatting(false);
+      }
     }
-  }, [decoded.text, language, deferredQuery, viewMode]);
+  }, [canFormat, isFormatting, isFormatted, tab.id, tab.buffer, formatCacheKey, decoded.text, language, onNotify]);
 
   const matchLineIndices = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
@@ -214,7 +381,7 @@ export default function CodeViewer({
 
   useEffect(() => {
     rowVirtualizer.measure();
-  }, [wrapLines, viewMode, rowVirtualizer]);
+  }, [wrapLines, viewMode, isFormatted, rowVirtualizer]);
 
   useEffect(() => {
     if (viewMode === 'preview' || matchLineIndices.length === 0) return;
@@ -224,7 +391,7 @@ export default function CodeViewer({
     }
   }, [safeMatchIdx, matchLineIndices, viewMode, rowVirtualizer]);
 
-  // Ctrl/Cmd + G for Go to Line
+  // Ctrl/Cmd + G for Go to Line, Shift+Alt+F for Format
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'g') {
@@ -234,11 +401,15 @@ export default function CodeViewer({
           gotoRef.current?.focus();
           gotoRef.current?.select();
         }, 15);
+      } else if (e.shiftKey && e.altKey && e.key.toLowerCase() === 'f' && canFormat) {
+        e.preventDefault();
+        if (viewMode === 'preview') setViewMode('source');
+        void handleToggleFormat();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [viewMode]);
+  }, [viewMode, canFormat, handleToggleFormat]);
 
   const jumpToLine = (zeroBasedLine: number) => {
     const clamped = Math.max(0, Math.min(rawLines.length - 1, zeroBasedLine));
@@ -282,18 +453,24 @@ export default function CodeViewer({
   };
 
   const handleCopy = () => {
-    void copyToClipboard(decoded.text).then((ok) =>
-      onNotify(ok ? 'Copied source text' : 'Failed to copy — check clipboard permissions')
+    void copyToClipboard(activeText).then((ok) =>
+      onNotify(
+        ok
+          ? isFormatted
+            ? 'Copied formatted code'
+            : 'Copied source text'
+          : 'Failed to copy — check clipboard permissions'
+      )
     );
   };
 
   const handleDownload = () => {
     downloadBlob(
-      decoded.text,
+      activeText,
       tab.name,
       isHtml ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8'
     );
-    onNotify(`Downloaded ${tab.name}`);
+    onNotify(isFormatted ? `Downloaded formatted ${tab.name}` : `Downloaded ${tab.name}`);
   };
 
   const activeLineNumber =
@@ -476,6 +653,33 @@ export default function CodeViewer({
                 <WrapText size={13} />
                 <span>Wrap</span>
               </button>
+
+              {canFormat && (
+                <button
+                  type="button"
+                  className={`dv-btn ${
+                    isFormatted
+                      ? 'is-active'
+                      : likelyMinified
+                      ? 'dv-btn--primary'
+                      : ''
+                  }`}
+                  disabled={isFormatting}
+                  onClick={() => void handleToggleFormat()}
+                  title={
+                    isFormatted
+                      ? 'Switch back to raw source (Shift+Alt+F)'
+                      : likelyMinified
+                      ? 'Minified code detected — beautify (Shift+Alt+F)'
+                      : 'Format / beautify code (Shift+Alt+F)'
+                  }
+                >
+                  <Wand2 size={13} />
+                  <span>
+                    {isFormatting ? 'Formatting…' : isFormatted ? 'Formatted' : 'Format'}
+                  </span>
+                </button>
+              )}
 
               {selectedRange && (
                 <button

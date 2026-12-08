@@ -34,6 +34,7 @@ import { formatBytes } from './utils/formatBytes';
 import {
   clearPersistedSession,
   loadPersistedSession,
+  saveActiveTabId,
   savePersistedSession,
 } from './utils/sessionStore';
 
@@ -540,14 +541,22 @@ export default function App() {
     };
   }, [handleLoadSample, openFromUrl]);
 
+  const activeTabIdRef = useRef<string | null>(activeTabId);
+  activeTabIdRef.current = activeTabId;
+
   useEffect(() => {
     if (!hydratedRef.current) return;
     if (tabs.length === 0) {
       void clearPersistedSession();
     } else {
-      savePersistedSession(tabs, activeTabId);
+      savePersistedSession(tabs, activeTabIdRef.current);
     }
-  }, [tabs, activeTabId]);
+  }, [tabs]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    saveActiveTabId(activeTabId);
+  }, [activeTabId]);
 
   useEffect(() => {
     if (!('launchQueue' in window) || !window.launchQueue) return;

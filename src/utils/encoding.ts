@@ -102,26 +102,43 @@ export function detectEncodingLabel(buffer: ArrayBuffer): string {
   return detectEncodingFromBytes(sample).encoding;
 }
 
+const decodeCache = new WeakMap<ArrayBuffer, Map<EncodingChoice, DecodedText>>();
+const DECODE_CACHE_MAX_BYTES = 20 * 1024 * 1024;
+
 export function decodeBuffer(
   buffer: ArrayBuffer,
   choice: EncodingChoice = 'auto'
 ): DecodedText {
+  const existing = decodeCache.get(buffer)?.get(choice);
+  if (existing) return existing;
+
   const bytes = new Uint8Array(buffer);
+  let result: DecodedText;
 
   if (choice !== 'auto') {
     const decoder = new TextDecoder(choice, { fatal: false });
-    return {
+    result = {
       text: decoder.decode(bytes),
       encoding: choice.toUpperCase(),
     };
+  } else {
+    const detected = detectEncodingFromBytes(bytes);
+    const slice = detected.bomOffset > 0 ? bytes.subarray(detected.bomOffset) : bytes;
+    result = {
+      text: new TextDecoder(detected.decoderLabel, { fatal: false }).decode(slice),
+      encoding: detected.encoding,
+    };
   }
 
-  const detected = detectEncodingFromBytes(bytes);
-  const slice = detected.bomOffset > 0 ? bytes.subarray(detected.bomOffset) : bytes;
-  return {
-    text: new TextDecoder(detected.decoderLabel, { fatal: false }).decode(slice),
-    encoding: detected.encoding,
-  };
+  if (buffer.byteLength <= DECODE_CACHE_MAX_BYTES) {
+    let byChoice = decodeCache.get(buffer);
+    if (!byChoice) {
+      byChoice = new Map();
+      decodeCache.set(buffer, byChoice);
+    }
+    byChoice.set(choice, result);
+  }
+  return result;
 }
 
 export const ENCODING_OPTIONS: Array<{ value: EncodingChoice; label: string }> = [

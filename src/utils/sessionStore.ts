@@ -4,6 +4,7 @@ import { VALID_FILE_KINDS } from './fileDetect';
 const DB_NAME = 'fvo-db';
 const STORE_NAME = 'session';
 const SESSION_KEY = 'workspace-v1';
+const ACTIVE_TAB_KEY = 'fvo-active-tab-v1';
 
 const MAX_SINGLE_TAB_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
@@ -11,6 +12,26 @@ const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 export interface PersistedSession {
   tabs: OpenFileTab[];
   activeTabId: string | null;
+}
+
+export function saveActiveTabId(activeTabId: string | null): void {
+  try {
+    if (activeTabId) {
+      localStorage.setItem(ACTIVE_TAB_KEY, activeTabId);
+    } else {
+      localStorage.removeItem(ACTIVE_TAB_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+function loadSavedActiveTabId(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_TAB_KEY);
+  } catch {
+    return null;
+  }
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -53,11 +74,12 @@ export async function loadPersistedSession(): Promise<PersistedSession | null> {
             VALID_FILE_KINDS.has(t.kind) &&
             (t.buffer instanceof ArrayBuffer || t.blob instanceof Blob)
         );
+        const preferredActive = loadSavedActiveTabId() ?? val.activeTabId;
         resolve({
           tabs: validTabs,
           activeTabId:
-            val.activeTabId && validTabs.some((t) => t.id === val.activeTabId)
-              ? val.activeTabId
+            preferredActive && validTabs.some((t) => t.id === preferredActive)
+              ? preferredActive
               : validTabs[0]?.id ?? null,
         });
       };
@@ -75,6 +97,7 @@ let saveTimer: number | null = null;
 let saveIdleId: number | null = null;
 
 export function savePersistedSession(tabs: OpenFileTab[], activeTabId: string | null): void {
+  saveActiveTabId(activeTabId);
   if (saveTimer !== null) {
     window.clearTimeout(saveTimer);
     saveTimer = null;
@@ -91,9 +114,9 @@ export function savePersistedSession(tabs: OpenFileTab[], activeTabId: string | 
   };
 
   if (typeof window.requestIdleCallback === 'function') {
-    saveIdleId = window.requestIdleCallback(run, { timeout: 1500 });
+    saveIdleId = window.requestIdleCallback(run, { timeout: 2000 });
   } else {
-    saveTimer = window.setTimeout(run, 650);
+    saveTimer = window.setTimeout(run, 800);
   }
 }
 
@@ -137,10 +160,15 @@ async function writeSessionNow(tabs: OpenFileTab[], activeTabId: string | null):
 }
 
 export async function clearPersistedSession(): Promise<void> {
+  saveActiveTabId(null);
   try {
     if (saveTimer !== null) {
       window.clearTimeout(saveTimer);
       saveTimer = null;
+    }
+    if (saveIdleId !== null && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(saveIdleId);
+      saveIdleId = null;
     }
     const db = await openDb();
     await new Promise<void>((resolve) => {
