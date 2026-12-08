@@ -1185,21 +1185,42 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
               .filter(Boolean)
               .join(' · ')}
           </span>
-          {(blendBanner.info.hasGeometryNodes ||
-            blendBanner.info.modifierCount > 0 ||
-            blendBanner.info.meshObjects === 0) && (
-            <span className="dv-blend-note">
-              {blendBanner.info.meshObjects === 0
-                ? 'No static meshes — export .glb or .usdz in Blender for full scene'
-                : blendBanner.info.hasGeometryNodes
-                ? `Base mesh preview · Geometry Nodes / ${blendBanner.info.modifierCount} modifier${
-                    blendBanner.info.modifierCount === 1 ? '' : 's'
-                  } not evaluated`
-                : `Base mesh preview · ${blendBanner.info.modifierCount} unapplied modifier${
-                    blendBanner.info.modifierCount === 1 ? '' : 's'
-                  } not evaluated`}
-            </span>
-          )}
+          {(() => {
+            const notes: string[] = [];
+            if (blendBanner.info.meshObjects === 0) {
+              notes.push('No static meshes — export .glb or .usdz in Blender for full scene');
+            } else if (blendBanner.info.hasGeometryNodes) {
+              notes.push(
+                `Base mesh · Geometry Nodes / ${blendBanner.info.modifierCount} modifier${
+                  blendBanner.info.modifierCount === 1 ? '' : 's'
+                } not evaluated`
+              );
+            } else if (blendBanner.info.modifierCount > 0) {
+              notes.push(
+                `Base mesh · ${blendBanner.info.modifierCount} unapplied modifier${
+                  blendBanner.info.modifierCount === 1 ? '' : 's'
+                } not evaluated`
+              );
+            }
+            if (blendBanner.info.materialFallbacks > 0) {
+              if (blendBanner.info.externalImages > 0) {
+                notes.push(
+                  `${blendBanner.info.externalImages} external ${
+                    blendBanner.info.externalImages === 1 ? 'texture' : 'textures'
+                  } not packed (clay fallback)`
+                );
+              } else {
+                notes.push(
+                  `${blendBanner.info.materialFallbacks} unsupported ${
+                    blendBanner.info.materialFallbacks === 1 ? 'material' : 'materials'
+                  } (clay fallback)`
+                );
+              }
+            }
+            return notes.length > 0 ? (
+              <span className="dv-blend-note">{notes.join(' · ')}</span>
+            ) : null;
+          })()}
         </div>
       )}
 
