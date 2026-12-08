@@ -286,7 +286,11 @@ function PdfPageCanvas({
 
       const cssScale = targetWidth / Math.max(1, baseVp.width);
       const dpr = Math.min(window.devicePixelRatio || 1, zoom > 2 ? 1.75 : 2.2);
-      const renderVp = page.getViewport({ scale: cssScale * dpr, rotation });
+      const rawScale = cssScale * dpr;
+      const maxDim = 4096;
+      const maxEdge = Math.max(baseVp.width, baseVp.height) * rawScale;
+      const clampedScale = maxEdge > maxDim ? rawScale * (maxDim / maxEdge) : rawScale;
+      const renderVp = page.getViewport({ scale: clampedScale, rotation });
 
       const canvas = canvasRef.current;
       if (!canvas || cancelled) return;
@@ -310,8 +314,12 @@ function PdfPageCanvas({
       if (!cancelled) {
         setRenderedKey(desiredKey);
       }
-    })().catch(() => {
-      // Cancelled renders throw RenderingCancelledException; ignore cleanly
+    })().catch((err) => {
+      if (cancelled) return;
+      if (err && typeof err === 'object' && 'name' in err && err.name === 'RenderingCancelledException') {
+        return;
+      }
+      console.warn(`PDF page ${pageNumber} render warning:`, err);
     });
 
     return () => {
@@ -399,7 +407,7 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
     return () => URL.revokeObjectURL(url);
   }, [tab.id, tab.buffer, tab.blob]);
 
-  // Load PDF document via pdfjs-dist (bundled local worker, works on iOS/Android/Desktop)
+  // Load PDF document via pdfjs-dist (bundled local worker, CMaps, fonts & JBIG2/JPX WASM decoders)
   useEffect(() => {
     let cancelled = false;
     let loadingTask: { destroy: () => Promise<void> } | null = null;
@@ -419,13 +427,22 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
 
     (async () => {
       const pdfjs = await import('pdfjs-dist');
-      pdfjs.GlobalWorkerOptions.workerSrc = './pdf/pdf.worker.min.mjs';
+      const baseHref = window.location.href;
+      pdfjs.GlobalWorkerOptions.workerSrc = new URL('./pdf/pdf.worker.min.mjs', baseHref).href;
 
       const blob = getTabBlob(tab, 'application/pdf');
       const data = new Uint8Array(await blob.arrayBuffer());
       if (cancelled) return;
 
-      const task = pdfjs.getDocument({ data });
+      const task = pdfjs.getDocument({
+        data,
+        cMapUrl: new URL('./pdf/cmaps/', baseHref).href,
+        cMapPacked: true,
+        standardFontDataUrl: new URL('./pdf/standard_fonts/', baseHref).href,
+        wasmUrl: new URL('./pdf/wasm/', baseHref).href,
+        iccUrl: new URL('./pdf/iccs/', baseHref).href,
+        useSystemFonts: true,
+      });
       loadingTask = task;
       const doc = await task.promise;
       if (cancelled) {

@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Added a dedicated **Center visible object** crosshair button in the viewport HUD and `F` shortcut (keeping `Shift+F` reserved for Focus mode), with active-row highlighting for the soloed part and instant animation cancellation on manual orbit drag.
 
 ### Fixed
+- **PDF Reader Blank Pages on Scanned & CJK PDFs**: Bundled `pdfjs-dist` local runtime decoders (`wasmUrl`: `jbig2.wasm` for 1-bit monochrome scans, `openjpeg.wasm` for JPEG 2000 scans, `qcms_bg.wasm` + `iccUrl`), Adobe CJK `cmaps` (`cMapUrl` + `cMapPacked`), and `standard_fonts` (`standardFontDataUrl` + `useSystemFonts: true`) via a Vite build/dev plugin—all fetched strictly on demand with zero initial bundle overhead. Also added a `4096 px` max canvas edge safeguard for high-DPI zoomed scans.
 - **3D Viewer Shading & Wireframe State**: Fixed a stale closure in `Model3DViewer` where toggling `Wire` or `Slice` could revert `Clay`/`Normals` shading back to `Lit`, and added complete GPU texture disposal on tab switch/unmount.
 
 ---
