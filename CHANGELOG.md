@@ -5,27 +5,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+---
+
+## [1.2.0] — 2026-12-08
+
+Major 3D expansion (Blender `.blend` with materials & packed textures, USDZ, Collada, 3DS, G-Code), non-blocking multi-language Code Formatter, scanned/CJK PDF decoding, and instant tab switching.
+
 ### Added
-- **Expanded 3D Format Support (Zero New Dependencies)**:
-  - **USD / USDZ (`.usdz`, `.usda`, `.usdc`, `.usd`)**: Lazy-loaded `USDLoader` supporting ASCII USDA, binary USDC Crate (`PXR-USDC`), and USDZ ZIP packages with embedded textures, preserved `upAxis` orientation, and animations.
-  - **Collada (`.dae`)**: Lazy-loaded `ColladaLoader` preserving `Z_UP` orientation, unit scaling, scene animations, and offline-safe texture fallback (zero 404 noise for missing sibling textures).
-  - **Autodesk 3DS (`.3ds`)**: Lazy-loaded `TDSLoader` with Z-Up default orientation, automatic vertex normals, double-sided rendering, and offline texture fallback.
-  - **3D Printing G-Code (`.gcode`, `.gco`)**: Lazy-loaded `GCodeLoader` with `LineSegments` integration across `Parts` (toggleable `Extrusion Path` vs `Travel Moves`), adaptive high-contrast line colors for `Studio`/`Light`/`Dark` backdrops, automatic `mm`/`in` unit detection, segment stats (`segs`), and horizontal `Slice` cross-section clipping.
-  - **Blender Scene Preview (`.blend`, `.blend1`, `.blend2`)**: Pure client-side, lazy-loaded SDNA binary parser (`blendParser.ts`) supporting uncompressed, Zstd (Blender 3.0+), and Gzip (Blender 2.x) `.blend` files across Blender 2.7–5.x (both 12-byte classic headers and 17-byte `LargeBHead8` headers). Extracts static base meshes (`AttributeStorage`, `CustomData` generic attributes, and legacy `MVert`/`MPoly`/`MLoop`), UV maps, Vertex Colors (`Color Attributes` / `MLoopCol`), object transforms & parenting, packed image textures (`Image.packedfile`/`packedfiles`), basic shader node graphs (`ShaderNodeOutputMaterial`, `Principled BSDF`, `Diffuse`/`Glossy`/`Emission`/`Glass`, `MixShader`/`Transparent`, `RGB`/`Value`/`NormalMap`/`HueSaturation`), Alpha/Emission, embedded `TEST` thumbnails, scene inventory counts, and automatic clay-material fallback whenever textures are external or shader nodes are unsupported.
+- **Blender Scene & Basic Material Preview (`.blend`, `.blend1`, `.blend2`)**:
+  - Pure client-side, lazy-loaded Web Worker SDNA binary parser (`blendCore.ts`, `blendWorker.ts`, `blendParser.ts`) supporting uncompressed, Zstd (Blender 3.0+), and Gzip (Blender 2.x) `.blend` files across Blender 2.7–5.x (12-byte classic headers and 17-byte `LargeBHead8` headers).
+  - Extracts static base meshes (`AttributeStorage`, `CustomData`, and legacy `MVert`/`MPoly`/`MLoop`), UV maps, Vertex Colors (`Color Attributes` / `MLoopCol` on Point & Corner domains), object transforms & parenting, embedded `TEST` thumbnails, and scene inventory counts.
+  - Supports packed image textures (`Image.packedfile` / `packedfiles`), basic shader node graphs (`ShaderNodeOutputMaterial`, `Principled BSDF`, `Diffuse`/`Glossy`/`Emission`/`Glass`, `MixShader`/`Transparent`, PBR `ShaderNodeGroup`, `RGB`/`Value`/`NormalMap`/`HueSaturation`/`AmbientOcclusion`), Alpha & Emission, and automatic neutral clay-material fallback whenever textures are external or shader nodes are unsupported.
+- **Additional 3D Formats (Zero New Dependencies)**:
+  - **USD / USDZ (`.usdz`, `.usda`, `.usdc`, `.usd`)**: Lazy-loaded `USDLoader` supporting ASCII USDA, binary USDC Crate, and USDZ packages with embedded textures, preserved `upAxis`, and animations.
+  - **Collada (`.dae`)**: Lazy-loaded `ColladaLoader` preserving `Z_UP` orientation, unit scaling, animations, and offline-safe texture fallback.
+  - **Autodesk 3DS (`.3ds`)**: Lazy-loaded `TDSLoader` with Z-Up default orientation, automatic vertex normals, and offline texture fallback.
+  - **3D Printing G-Code (`.gcode`, `.gco`)**: Lazy-loaded `GCodeLoader` with `Parts` toggling (`Extrusion Path` vs `Travel Moves`), adaptive high-contrast line colors, automatic `mm`/`in` unit detection, segment stats, and horizontal `Slice` clipping.
 - **3D Smooth Center / Frame Selected & Visible Objects**:
-  - Soloing a part in the `Parts` sidebar (or hiding siblings down to a single visible object) smoothly glides the camera and `OrbitControls` target to frame that object dead-center, updating bounding box & camera presets (`Iso / Front / Top / Right / Left / Back`) around it; exiting Solo or clicking `Show all` smoothly reframes the full scene.
-  - Added a dedicated **Center visible object** crosshair button in the viewport HUD and `F` shortcut (keeping `Shift+F` reserved for Focus mode), with active-row highlighting for the soloed part and instant animation cancellation on manual orbit drag.
+  - Soloing a part in the `Parts` sidebar (or hiding siblings down to a single visible object) smoothly glides the camera to center that object, updating bounding box & camera presets (`Iso / Front / Top / Right / Left / Back`); exiting Solo or clicking `Show all` smoothly reframes the full scene.
+  - Added a **Center visible object** crosshair button in the viewport HUD and `F` shortcut (keeping `Shift+F` reserved for Focus mode), with active-row highlighting for the soloed part.
 - **Multi-Language Code Formatter (`Format` / `Formatted`)**:
   - One-click non-blocking Web Worker beautifier in `CodeViewer` (`Shift+Alt+F`) supporting JavaScript, TypeScript, JSX/TSX, CSS/SCSS/LESS, HTML/XML/SVG, JSON/JSONC, SQL, and C-like brace languages via lazy-loaded `js-beautify` plus a built-in SQL formatter.
-  - Automatic minified-file detection highlights the `Format` action on single-line or bundled `.js` / `.css` files, caches formatted output per tab across switches, and wires Search, Go to Line, Symbol Outline, Copy, and Download to the formatted view.
+  - Automatic minified-file detection highlights `Format` on single-line or bundled `.js` / `.css` files, caches formatted output per tab across switches, and wires Search, Go to Line, Symbol Outline, Copy, and Download to the formatted view.
 
 ### Fixed
 - **Smooth, Instant Tab Switching Across All Viewers (Including `.blend` & Minified Code)**:
   - Decoupled active-tab tracking (`localStorage`) from heavy IndexedDB session persistence so clicking between tabs no longer re-serializes up to 20 MB of `ArrayBuffer`s on the main thread.
-  - Moved `.blend` decompression and SDNA parsing into a dedicated Web Worker (`blendWorker.ts`) with `WeakMap` parsed-scene caching, `AbortController` cancellation on tab switch, 1-frame paint yield before heavy 3D setup, and explicit `WEBGL_lose_context` cleanup on unmount.
-  - Deferred `CodeViewer` syntax highlighting off the synchronous render path with an LRU cache and oversized-minified-line guard, and added `WeakMap` caching to `decodeBuffer` and `MarkdownViewer` so returning to visited tabs is instant.
-- **PDF Reader Blank Pages on Scanned & CJK PDFs**: Bundled `pdfjs-dist` local runtime decoders (`wasmUrl`: `jbig2.wasm` for 1-bit monochrome scans, `openjpeg.wasm` for JPEG 2000 scans, `qcms_bg.wasm` + `iccUrl`), Adobe CJK `cmaps` (`cMapUrl` + `cMapPacked`), and `standard_fonts` (`standardFontDataUrl` + `useSystemFonts: true`) via a Vite build/dev plugin—all fetched strictly on demand with zero initial bundle overhead. Also added a `4096 px` max canvas edge safeguard for high-DPI zoomed scans.
-- **3D Viewer Shading & Wireframe State**: Fixed a stale closure in `Model3DViewer` where toggling `Wire` or `Slice` could revert `Clay`/`Normals` shading back to `Lit`, and added complete GPU texture disposal on tab switch/unmount.
+  - Moved `.blend` decompression and SDNA parsing into a Web Worker with `WeakMap` parsed-scene caching, `AbortController` cancellation on tab switch, 1-frame paint yield, deferred `RoomEnvironment` PMREM generation, and explicit `WEBGL_lose_context` cleanup on unmount.
+  - Deferred `CodeViewer` syntax highlighting off the synchronous render path with an LRU cache and oversized-minified-line guard, and added `WeakMap` caching to `decodeBuffer` and `MarkdownViewer`.
+- **PDF Reader Blank Pages on Scanned & CJK PDFs**: Bundled `pdfjs-dist` local runtime decoders (`wasmUrl`: `jbig2.wasm`, `openjpeg.wasm`, `qcms_bg.wasm` + `iccUrl`), Adobe CJK `cmaps`, and `standard_fonts` via a Vite plugin—all fetched strictly on demand with zero initial bundle overhead—plus a `4096 px` max canvas edge safeguard.
+- **3D Viewer Shading, Wireframe & Focus HUD Layout**: Fixed a stale closure in `Model3DViewer` when toggling `Wire`/`Slice`, added complete GPU texture disposal on unmount, and offset `.dv-3d-hud-top` cleanly beside (desktop) / below (mobile) the Focus mode `Show bar` button while hiding `.dv-blend-bar` in Focus mode.
+- **TopBar Tab Cursor & Hover Behavior**: Added `cursor: pointer` and `user-select: none` to inactive tabs and `cursor: default` with a stable active surface to the selected tab so hovering tab titles no longer shows a text-editing I-beam cursor.
 
 ---
 
