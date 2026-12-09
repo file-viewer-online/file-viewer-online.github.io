@@ -249,6 +249,11 @@
   color: var(--fmt-log-fg);
 }
 
+.dv-badge--uasset {
+  background: var(--fmt-doc-bg);
+  color: var(--fmt-doc-fg);
+}
+
 .dv-badge--font,
 .dv-badge--model3d,
 .dv-badge--psd {

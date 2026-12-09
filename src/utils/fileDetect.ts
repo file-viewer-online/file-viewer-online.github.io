@@ -65,6 +65,10 @@ const EXT_MAP: Record<string, FileKind> = {
   blend1: 'model3d',
   blend2: 'model3d',
 
+  // Unreal Engine Assets
+  uasset: 'uasset',
+  umap: 'uasset',
+
   // Logs
   log: 'log',
   out: 'log',
@@ -757,6 +761,14 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: 'model3d', detectedEncoding: 'Blender Scene (Gzip)' };
   }
 
+  // Unreal Engine package (.uasset / .umap): 0x9E2A83C1 (LE) or 0xC1832A9E (BE)
+  if (
+    hasBytes(head, [0xc1, 0x83, 0x2a, 0x9e]) ||
+    hasBytes(head, [0x9e, 0x2a, 0x83, 0xc1])
+  ) {
+    return { kind: 'uasset', detectedEncoding: ext === 'umap' ? 'Unreal Map' : 'Unreal Asset' };
+  }
+
   // GZIP / TAR archives
   if (hasBytes(head, [0x1f, 0x8b])) {
     return { kind: 'zip', detectedEncoding: baseName.endsWith('.tgz') ? 'TAR.GZ Archive' : 'GZIP Archive' };
@@ -967,6 +979,7 @@ export const FORMAT_META: Record<
   sqlite: { label: 'SQLite Database', shortLabel: 'SQLITE', description: 'Local SQLite browser & query runner' },
   font: { label: 'Font Specimen', shortLabel: 'FONT', description: 'TTF, OTF, WOFF & WOFF2 font preview' },
   model3d: { label: '3D Model (.3mf/.stl/.obj/.glb/.fbx/.usdz/.dae/.3ds/.gcode/.blend)', shortLabel: '3D', description: 'Interactive Three.js 3D viewport' },
+  uasset: { label: 'Unreal Asset (.uasset/.umap)', shortLabel: 'UE', description: 'Unreal Engine package inspector, thumbnails & dependencies' },
   psd: { label: 'Photoshop (.psd)', shortLabel: 'PSD', description: 'Photoshop composite preview & layer tree' },
   image: { label: 'Image / RAW / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, GIF, TIFF, Camera RAW and SVG' },
   audio: { label: 'Audio', shortLabel: 'AUD', description: 'MP3, WAV, OGG, M4A, FLAC and AAC' },

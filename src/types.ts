@@ -16,6 +16,7 @@ export type FileKind =
   | 'sqlite'
   | 'font'
   | 'model3d'
+  | 'uasset'
   | 'psd'
   | 'image'
   | 'audio'

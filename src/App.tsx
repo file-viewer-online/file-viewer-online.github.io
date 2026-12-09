@@ -113,6 +113,7 @@ const NotebookViewer = lazyWithRetry(() => import('./viewers/NotebookViewer'));
 const XmindViewer = lazyWithRetry(() => import('./viewers/XmindViewer'));
 const SubtitleViewer = lazyWithRetry(() => import('./viewers/SubtitleViewer'));
 const Model3DViewer = lazyWithRetry(() => import('./viewers/Model3DViewer'));
+const UAssetViewer = lazyWithRetry(() => import('./viewers/UAssetViewer'));
 const EpubViewer = lazyWithRetry(() => import('./viewers/EpubViewer'));
 const FontViewer = lazyWithRetry(() => import('./viewers/FontViewer'));
 const HarViewer = lazyWithRetry(() => import('./viewers/HarViewer'));
@@ -205,6 +206,8 @@ function extForKind(kind: FileKind): string {
       return 'ttf';
     case 'model3d':
       return 'stl';
+    case 'uasset':
+      return 'uasset';
     case 'psd':
       return 'psd';
     case 'markdown':
@@ -856,6 +859,8 @@ export default function App() {
         return <FontViewer key={tab.id} {...props} />;
       case 'model3d':
         return <Model3DViewer key={tab.id} {...props} />;
+      case 'uasset':
+        return <UAssetViewer key={tab.id} {...props} />;
       case 'psd':
         return <PsdViewer key={tab.id} {...props} />;
       case 'image':

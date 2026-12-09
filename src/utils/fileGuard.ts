@@ -241,6 +241,8 @@ const MODEL_SQLITE_EXTS = new Set([
   'blend',
   'blend1',
   'blend2',
+  'uasset',
+  'umap',
   'sqlite',
   'sqlite3',
   'db',
@@ -300,6 +302,8 @@ const ZERO_COPY_EXTS = new Set([
   'blend',
   'blend1',
   'blend2',
+  'uasset',
+  'umap',
   'csv',
   'tsv',
 ]);
@@ -463,6 +467,14 @@ function hasSupportedBinaryMagic(bytes: Uint8Array, ext: string): boolean {
     return true;
   }
   if (ext === '3ds' && matchBytesAt(bytes, 0, [0x4d, 0x4d])) return true;
+  if (
+    matchBytesAt(bytes, 0, [0xc1, 0x83, 0x2a, 0x9e]) ||
+    matchBytesAt(bytes, 0, [0x9e, 0x2a, 0x83, 0xc1]) ||
+    ext === 'uasset' ||
+    ext === 'umap'
+  ) {
+    return true;
+  }
   if (ext === 'stl' || ext === 'ply' || ext === 'fbx' || ext === 'usdc' || ext === 'usd' || ext === '3ds') return true;
 
   return false;

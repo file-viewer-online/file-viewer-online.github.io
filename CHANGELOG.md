@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Unreal Engine Asset Inspector (`.uasset`, `.umap`)**:
+  - Pure client-side binary package parser (`uassetParser.ts`) and lazy-loaded `UAssetViewer` supporting Unreal Engine 4 (4.0–4.27) and Unreal Engine 5 (5.0–5.7+) packages (including heuristic layout inference and honest notices for unversioned cooked packages whose payloads live in companion `.uexp`/`.ubulk` files).
+  - Displays package summary (Engine version, UE4/UE5 format versions, Editor vs Cooked mode, GUID/IoHash, flags), embedded `FObjectThumbnail` preview gallery (PNG/JPEG/WebP and raw BGRA8 with one-click Save), searchable & virtualized `Exports`, `Imports` dependency table, `NameMap` (`FName`) table, `AssetRegistry` metadata tags, Soft Package References, and one-click JSON summary export.
+
 ---
 
 ## [1.2.0] — 2026-12-08
