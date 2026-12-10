@@ -1,3 +1,5 @@
+import { formatLosslessJson } from './losslessJson';
+
 const JS_LIKE_LANGS = new Set([
   'javascript',
   'typescript',
@@ -300,7 +302,7 @@ export async function formatCodeSource(source: string, language: string): Promis
 
   if (JSON_LANGS.has(lang)) {
     try {
-      return JSON.stringify(JSON.parse(source), null, 2);
+      return formatLosslessJson(source, 2);
     } catch {
       // Fallback to js-beautify for JSONC / trailing commas / comments
     }

@@ -24,6 +24,7 @@ import { getMimeType } from '../utils/fileDetect';
 import { validateFileBuffer, validateFilePreRead } from '../utils/fileGuard';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 import { hljs } from '../utils/hljs';
+import { tryFormatLosslessJson } from '../utils/losslessJson';
 import { renderMarkdown } from '../utils/markdownRenderer';
 
 type ArchiveFilter = 'all' | 'code' | 'docs' | 'media' | 'data';
@@ -321,11 +322,7 @@ export default function ZipViewer({
           const truncated = text.length > MAX_TEXT_PREVIEW_CHARS;
           let displayText = text.slice(0, MAX_TEXT_PREVIEW_CHARS);
           if ((kind === 'json' || kind === 'har') && !truncated && displayText.length < 120_000) {
-            try {
-              displayText = JSON.stringify(JSON.parse(displayText), null, 2);
-            } catch {
-              // Keep raw text
-            }
+            displayText = tryFormatLosslessJson(displayText, 2) ?? displayText;
           }
           let html = '';
           try {

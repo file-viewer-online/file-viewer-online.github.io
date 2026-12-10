@@ -19,6 +19,7 @@ import { decodeBuffer } from '../utils/encoding';
 import { formatNumber } from '../utils/formatBytes';
 import { escapeRegExp, highlightMatches } from '../utils/highlightText';
 import { extractLogJson, type LogLevel, parseLogText } from '../utils/logParser';
+import { stringifyLosslessJson } from '../utils/losslessJson';
 
 const LEVEL_ORDER: LogLevel[] = ['FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE', 'OTHER'];
 
@@ -535,7 +536,7 @@ export default function LogViewer({
                     const payload = entry.jsonPayload ?? extractLogJson(entry.body);
                     return (
                       <pre className="dv-log-json-drawer">
-                        {payload !== null ? JSON.stringify(payload, null, 2) : entry.body}
+                        {payload !== null ? stringifyLosslessJson(payload, 2) : entry.body}
                       </pre>
                     );
                   })()}

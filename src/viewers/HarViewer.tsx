@@ -15,6 +15,7 @@ import {
   type ParsedHarEntry,
 } from '../utils/harUtils';
 import { hljs } from '../utils/hljs';
+import { tryFormatLosslessJson } from '../utils/losslessJson';
 
 type ResourceFilter = 'all' | 'xhr' | 'document' | 'script' | 'stylesheet' | 'image' | 'font' | 'other';
 type SortField = 'idx' | 'status' | 'size' | 'time';
@@ -23,11 +24,7 @@ function formatMaybeJson(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
   if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-    try {
-      return JSON.stringify(JSON.parse(trimmed), null, 2);
-    } catch {
-      // Keep raw
-    }
+    return tryFormatLosslessJson(trimmed, 2) ?? raw;
   }
   return raw;
 }

@@ -16,12 +16,19 @@ import {
 } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
-import type { ViewerProps } from '../types';
+import { getTabBlob, type ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { serializeDelimited } from '../utils/csvParser';
 import { decodeBuffer } from '../utils/encoding';
 import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
+import {
+  isJsonContainer,
+  isJsonPlainObject,
+  isJsonRawNumber,
+  parseLosslessJson,
+  stringifyLosslessJson,
+} from '../utils/losslessJson';
 
 type JsonMode = 'tree' | 'table' | 'code';
 
@@ -55,7 +62,7 @@ function parseJsonOrJsonl(raw: string): ParsedJsonResult {
   }
 
   try {
-    return { kind: 'json', value: JSON.parse(trimmed) };
+    return { kind: 'json', value: parseLosslessJson(trimmed) };
   } catch (err) {
     const rawLines = trimmed
       .split(/\r?\n/)
@@ -67,7 +74,7 @@ function parseJsonOrJsonl(raw: string): ParsedJsonResult {
       let allValid = true;
       for (const line of rawLines) {
         try {
-          parsedLines.push(JSON.parse(line));
+          parsedLines.push(parseLosslessJson(line));
         } catch {
           allValid = false;
           break;
@@ -90,7 +97,7 @@ function countStats(val: unknown): { nodes: number; maxDepth: number } {
   function walk(v: unknown, depth: number) {
     nodes += 1;
     if (depth > maxDepth) maxDepth = depth;
-    if (v && typeof v === 'object') {
+    if (isJsonContainer(v)) {
       if (Array.isArray(v)) {
         for (const item of v) walk(item, depth + 1);
       } else {
@@ -118,7 +125,7 @@ function collectMatchedAncestors(
   if (!queryLower) return expandAncestors;
 
   function walk(val: unknown, path: string, keyName?: string): boolean {
-    const isObj = val !== null && typeof val === 'object';
+    const isObj = isJsonContainer(val);
     let matchedHere = Boolean(keyName && keyName.toLowerCase().includes(queryLower));
     if (!isObj && String(val).toLowerCase().includes(queryLower)) {
       matchedHere = true;
@@ -165,7 +172,7 @@ function flattenJsonTree(
     keyName: string | undefined,
     isArrayItem: boolean
   ) {
-    const isObj = val !== null && typeof val === 'object';
+    const isObj = isJsonContainer(val);
     const isArr = Array.isArray(val);
     const entries = isObj
       ? isArr
@@ -240,8 +247,15 @@ function flattenJsonTree(
 function formatCellValue(v: unknown): string {
   if (v === null) return 'null';
   if (v === undefined) return '';
-  if (typeof v === 'object') return JSON.stringify(v);
+  if (isJsonRawNumber(v)) return v.raw;
+  if (typeof v === 'object') return stringifyLosslessJson(v, 0);
   return String(v);
+}
+
+function serializeCopyValue(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (isJsonRawNumber(v)) return v.raw;
+  return stringifyLosslessJson(v, 2);
 }
 
 export default function JsonViewer({
@@ -304,8 +318,8 @@ export default function JsonViewer({
       return {
         nodes: Array.isArray(parsed.value)
           ? parsed.value.length
-          : parsed.value && typeof parsed.value === 'object'
-          ? Object.keys(parsed.value as Record<string, unknown>).length
+          : isJsonPlainObject(parsed.value)
+          ? Object.keys(parsed.value).length
           : 1,
         maxDepth: 2,
       };
@@ -315,13 +329,8 @@ export default function JsonViewer({
 
   const getPrettyJson = useCallback(() => {
     if (parsed.kind === 'error') return decoded.text;
-    return JSON.stringify(parsed.value, null, 2);
+    return stringifyLosslessJson(parsed.value, 2);
   }, [parsed, decoded.text]);
-
-  const prettyText = useMemo(() => {
-    if (mode !== 'code') return '';
-    return getPrettyJson();
-  }, [mode, getPrettyJson]);
 
   const tableColumns = useMemo(() => {
     if (parsed.kind === 'error' || !Array.isArray(parsed.value) || parsed.value.length === 0) {
@@ -332,14 +341,14 @@ export default function JsonViewer({
     let objCount = 0;
     for (let i = 0; i < sample.length; i += 1) {
       const item = sample[i];
-      if (item !== null && typeof item === 'object' && !Array.isArray(item)) objCount += 1;
+      if (isJsonPlainObject(item)) objCount += 1;
     }
     if (objCount === 0 || objCount < sample.length * 0.5) return null;
 
     const colSet = new Set<string>();
     for (const item of sample) {
-      if (item && typeof item === 'object' && !Array.isArray(item)) {
-        for (const k of Object.keys(item as Record<string, unknown>)) {
+      if (isJsonPlainObject(item)) {
+        for (const k of Object.keys(item)) {
           colSet.add(k);
           if (colSet.size >= 100) break;
         }
@@ -354,11 +363,10 @@ export default function JsonViewer({
     if (!tableColumns || !Array.isArray(parsed.value)) return null;
     const items = parsed.value;
     const rows = items.map((item) => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      if (!isJsonPlainObject(item)) {
         return tableColumns.map((_, idx) => (idx === 0 ? formatCellValue(item) : ''));
       }
-      const rec = item as Record<string, unknown>;
-      return tableColumns.map((col) => formatCellValue(rec[col]));
+      return tableColumns.map((col) => formatCellValue(item[col]));
     });
     return { columns: tableColumns, rows };
   }, [tableColumns, parsed.value]);
@@ -450,14 +458,22 @@ export default function JsonViewer({
     );
   };
 
-  const exportJson = (fmt: 'pretty' | 'min' | 'csv') => {
+  const exportJson = (fmt: 'original' | 'pretty' | 'min' | 'csv') => {
     setDownloadOpen(false);
     const base = stripExtension(tab.name);
-    if (fmt === 'pretty') {
+    if (fmt === 'original') {
+      const payload =
+        tab.encoding === 'auto'
+          ? getTabBlob(tab, 'application/json;charset=utf-8')
+          : decoded.text;
+      downloadBlob(payload, tab.name, 'application/json;charset=utf-8');
+      onNotify(`Downloaded original ${tab.name}`);
+    } else if (fmt === 'pretty') {
       downloadBlob(getPrettyJson(), `${base}.pretty.json`, 'application/json;charset=utf-8');
       onNotify('Downloaded formatted JSON');
     } else if (fmt === 'min') {
-      const minified = parsed.kind === 'error' ? decoded.text : JSON.stringify(parsed.value);
+      const minified =
+        parsed.kind === 'error' ? decoded.text : stringifyLosslessJson(parsed.value, 0);
       downloadBlob(minified, `${base}.min.json`, 'application/json;charset=utf-8');
       onNotify('Downloaded minified JSON');
     } else {
@@ -610,7 +626,11 @@ export default function JsonViewer({
           <button
             type="button"
             className="dv-btn"
-            onClick={() => copyText(getPrettyJson(), 'Copied formatted JSON')}
+            onClick={() =>
+              mode === 'code' || parsed.kind === 'error'
+                ? copyText(decoded.text, 'Copied raw JSON')
+                : copyText(getPrettyJson(), 'Copied formatted JSON')
+            }
           >
             <Copy size={13} />
             <span>Copy</span>
@@ -630,6 +650,9 @@ export default function JsonViewer({
             </button>
             {downloadOpen && (
               <div className="dv-menu-pop" role="menu">
+                <button type="button" role="menuitem" onClick={() => exportJson('original')}>
+                  Download original JSON
+                </button>
                 <button type="button" role="menuitem" onClick={() => exportJson('pretty')}>
                   Download pretty JSON
                 </button>
@@ -737,7 +760,7 @@ export default function JsonViewer({
             <pre className="dv-json-code">{decoded.text}</pre>
           ) : mode === 'code' ? (
             <pre className="dv-json-code">
-              {queryLower ? highlightMatches(prettyText, query.trim()) : prettyText}
+              {queryLower ? highlightMatches(decoded.text, query.trim()) : decoded.text}
             </pre>
           ) : (
             <div
@@ -810,7 +833,7 @@ export default function JsonViewer({
                               </>
                             )}
 
-                            {row.value !== null && typeof row.value === 'object' ? (
+                            {isJsonContainer(row.value) ? (
                               <>
                                 <span className="dv-json-brace">{row.braceChar}</span>
                                 {(!row.expanded || row.entriesCount === 0) && (
@@ -830,7 +853,7 @@ export default function JsonViewer({
                               <span className="dv-json-null">null</span>
                             ) : typeof row.value === 'boolean' ? (
                               <span className="dv-json-bool">{String(row.value)}</span>
-                            ) : typeof row.value === 'number' ? (
+                            ) : typeof row.value === 'number' || isJsonRawNumber(row.value) ? (
                               <span className="dv-json-num">
                                 {queryLower
                                   ? highlightMatches(String(row.value), query.trim())
@@ -861,12 +884,7 @@ export default function JsonViewer({
                                 className="dv-json-mini-btn"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  copyText(
-                                    typeof row.value === 'string'
-                                      ? row.value
-                                      : JSON.stringify(row.value, null, 2),
-                                    'Copied value'
-                                  );
+                                  copyText(serializeCopyValue(row.value), 'Copied value');
                                 }}
                                 title="Copy value"
                               >
@@ -904,14 +922,7 @@ export default function JsonViewer({
                 <button
                   type="button"
                   className="dv-json-mini-btn"
-                  onClick={() =>
-                    copyText(
-                      typeof selectedNode.value === 'string'
-                        ? selectedNode.value
-                        : JSON.stringify(selectedNode.value, null, 2),
-                      'Copied value'
-                    )
-                  }
+                  onClick={() => copyText(serializeCopyValue(selectedNode.value), 'Copied value')}
                 >
                   <Copy size={10} /> Value
                 </button>

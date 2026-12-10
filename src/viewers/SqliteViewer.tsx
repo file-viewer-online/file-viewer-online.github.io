@@ -23,6 +23,7 @@ import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboar
 import { serializeDelimited } from '../utils/csvParser';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
+import { tryFormatLosslessJson } from '../utils/losslessJson';
 
 interface TableInfo {
   name: string;
@@ -54,11 +55,7 @@ function formatSqlCell(val: unknown): string {
 function tryPrettyJson(val: string): string {
   const t = val.trim();
   if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
-    try {
-      return JSON.stringify(JSON.parse(t), null, 2);
-    } catch {
-      return val;
-    }
+    return tryFormatLosslessJson(t, 2) ?? val;
   }
   return val;
 }

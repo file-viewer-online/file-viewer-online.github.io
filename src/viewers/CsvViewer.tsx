@@ -32,6 +32,7 @@ import { decodeBuffer } from '../utils/encoding';
 import { fastParseCsvRows } from '../utils/fastCsvScanner';
 import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
+import { tryFormatLosslessJson } from '../utils/losslessJson';
 import { parseXlsxWorkbook, type SheetCellImage, type XlsxSheetRaw } from '../utils/xlsxParser';
 
 const SYNC_CSV_BYTE_LIMIT = 256 * 1024;
@@ -479,11 +480,7 @@ export default function CsvViewer({
       (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
       (trimmed.startsWith('[') && trimmed.endsWith(']'))
     ) {
-      try {
-        return JSON.stringify(JSON.parse(trimmed), null, 2);
-      } catch {
-        return null;
-      }
+      return tryFormatLosslessJson(trimmed, 2);
     }
     return null;
   };
@@ -776,16 +773,31 @@ export default function CsvViewer({
     );
   };
 
-  const exportVisible = (format: 'csv' | 'tsv' | 'json' | 'copy-tsv') => {
+  const isFiltered = deferredQuery.trim().length > 0;
+
+  const exportRows = (
+    format: 'csv' | 'tsv' | 'json' | 'copy-tsv',
+    scope: 'visible' | 'all' = 'visible'
+  ) => {
     setDownloadOpen(false);
-    const visibleRows = filteredAndSortedIndices.map((dataIdx) =>
+    const targetIndices =
+      scope === 'all'
+        ? Array.from({ length: parsed.rows.length }, (_, idx) => idx)
+        : filteredAndSortedIndices;
+    const rows = targetIndices.map((dataIdx) =>
       parsed.headers.map((_, c) => getCellValue(dataIdx, c))
     );
     const baseName = stripExtension(tab.name);
     const sheetSuffix = activeSheet ? `-${activeSheet.name}` : '';
+    const countStr = formatNumber(rows.length);
+    const scopeText = isFiltered
+      ? scope === 'all'
+        ? `all ${countStr} rows`
+        : `${countStr} filtered rows`
+      : `${countStr} rows`;
 
     if (format === 'json') {
-      const objects = visibleRows.map((row) => {
+      const objects = rows.map((row) => {
         const obj: Record<string, string> = {};
         parsed.headers.forEach((h, c) => {
           obj[h] = row[c] ?? '';
@@ -797,16 +809,16 @@ export default function CsvViewer({
         `${baseName}${sheetSuffix}.json`,
         'application/json;charset=utf-8'
       );
-      onNotify(`Exported ${formatNumber(visibleRows.length)} rows as JSON`);
+      onNotify(`Exported ${scopeText} as JSON`);
       return;
     }
 
-    const matrix = hasHeader ? [parsed.headers, ...visibleRows] : visibleRows;
+    const matrix = hasHeader ? [parsed.headers, ...rows] : rows;
     const delim = format === 'csv' ? ',' : '\t';
     const text = serializeDelimited(matrix, delim);
 
     if (format === 'copy-tsv') {
-      copyText(text, `Copied ${formatNumber(visibleRows.length)} rows as TSV`);
+      copyText(text, `Copied ${scopeText} as TSV`);
       return;
     }
 
@@ -814,7 +826,7 @@ export default function CsvViewer({
     const mime =
       format === 'csv' ? 'text/csv;charset=utf-8' : 'text/tab-separated-values;charset=utf-8';
     downloadBlob(text, `${baseName}${sheetSuffix}.${ext}`, mime);
-    onNotify(`Downloaded ${formatNumber(visibleRows.length)} rows as ${ext.toUpperCase()}`);
+    onNotify(`Downloaded ${scopeText} as ${ext.toUpperCase()}`);
   };
 
   const startEditingAt = (visIdx: number, colIdx: number) => {
@@ -1106,7 +1118,7 @@ export default function CsvViewer({
             </span>
           )}
           <span className="dv-stat-pill">
-            {query.trim()
+            {isFiltered
               ? `${formatNumber(filteredAndSortedIndices.length)} / ${formatNumber(parsed.rows.length)} rows`
               : `${formatNumber(parsed.rows.length)} rows`}{' '}
             × {parsed.headers.length} cols · {parsed.delimiterLabel}
@@ -1127,18 +1139,78 @@ export default function CsvViewer({
             </button>
             {downloadOpen && (
               <div className="dv-menu-pop" role="menu">
-                <button type="button" role="menuitem" onClick={() => exportVisible('csv')}>
-                  Download as CSV
-                </button>
-                <button type="button" role="menuitem" onClick={() => exportVisible('tsv')}>
-                  Download as TSV
-                </button>
-                <button type="button" role="menuitem" onClick={() => exportVisible('json')}>
-                  Download as JSON
-                </button>
-                <button type="button" role="menuitem" onClick={() => exportVisible('copy-tsv')}>
-                  Copy as TSV (Excel/Sheets)
-                </button>
+                {isFiltered ? (
+                  <>
+                    <div className="dv-menu-label">
+                      Filtered ({formatNumber(filteredAndSortedIndices.length)} /{' '}
+                      {formatNumber(parsed.rows.length)} rows)
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={filteredAndSortedIndices.length === 0}
+                      onClick={() => exportRows('csv', 'visible')}
+                    >
+                      Download filtered as CSV
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={filteredAndSortedIndices.length === 0}
+                      onClick={() => exportRows('tsv', 'visible')}
+                    >
+                      Download filtered as TSV
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={filteredAndSortedIndices.length === 0}
+                      onClick={() => exportRows('json', 'visible')}
+                    >
+                      Download filtered as JSON
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={filteredAndSortedIndices.length === 0}
+                      onClick={() => exportRows('copy-tsv', 'visible')}
+                    >
+                      Copy filtered as TSV
+                    </button>
+                    <div className="dv-menu-sep" role="separator" />
+                    <div className="dv-menu-label">
+                      All rows ({formatNumber(parsed.rows.length)})
+                    </div>
+                    <button type="button" role="menuitem" onClick={() => exportRows('csv', 'all')}>
+                      Download all as CSV
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => exportRows('tsv', 'all')}>
+                      Download all as TSV
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => exportRows('json', 'all')}>
+                      Download all as JSON
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => exportRows('csv', 'visible')}>
+                      Download as CSV
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => exportRows('tsv', 'visible')}>
+                      Download as TSV
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => exportRows('json', 'visible')}>
+                      Download as JSON
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => exportRows('copy-tsv', 'visible')}
+                    >
+                      Copy as TSV (Excel/Sheets)
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>

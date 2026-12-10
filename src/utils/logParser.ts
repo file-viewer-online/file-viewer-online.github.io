@@ -1,3 +1,5 @@
+import { parseLosslessJson } from './losslessJson';
+
 export type LogLevel = 'FATAL' | 'ERROR' | 'WARN' | 'INFO' | 'DEBUG' | 'TRACE' | 'OTHER';
 
 export interface LogEntry {
@@ -75,7 +77,7 @@ export function extractLogJson(text: string): unknown | null {
     (trimmed.startsWith('[') && trimmed.endsWith(']'))
   ) {
     try {
-      return JSON.parse(trimmed);
+      return parseLosslessJson(trimmed);
     } catch {
       // Fall through to trailing JSON extraction
     }
@@ -84,7 +86,7 @@ export function extractLogJson(text: string): unknown | null {
   const braceIdx = trimmed.indexOf('{');
   if (braceIdx > 0 && trimmed.endsWith('}')) {
     try {
-      return JSON.parse(trimmed.slice(braceIdx));
+      return parseLosslessJson(trimmed.slice(braceIdx));
     } catch {
       return null;
     }
