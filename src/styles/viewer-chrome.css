@@ -834,6 +834,16 @@
     scrollbar-width: none;
   }
 
+  .dv-status-left,
+  .dv-status-right {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .dv-status-val {
+    max-width: 170px;
+  }
+
   .dv-status-bar::-webkit-scrollbar {
     display: none;
   }

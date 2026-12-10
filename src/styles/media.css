@@ -2530,61 +2530,11 @@
   stroke: #475569;
 }
 
-.dv-xm-float-card {
-  position: absolute;
-  right: 14px;
-  bottom: 14px;
-  z-index: 12;
-  width: min(320px, calc(100% - 28px));
-  padding: 12px 14px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  box-shadow: var(--shadow-md);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.dv-xm-float-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-primary);
-}
-
-.dv-xm-float-labels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.dv-xm-float-notes {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-secondary);
-  max-height: 110px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-}
-
-.dv-xm-float-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  color: var(--accent);
+.dv-xm-status-note {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dv-xm-float-hint {
-  font-size: 11px;
-  color: var(--text-muted);
+  max-width: 240px;
 }
 
 /* Subtitle Sync, Metrics & Transcript */

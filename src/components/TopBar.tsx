@@ -179,7 +179,7 @@ export function TopBar({
 
         <button
           type="button"
-          className="dv-btn dv-btn--icon dv-btn--ghost"
+          className="dv-btn dv-btn--icon dv-btn--ghost dv-hide-mobile"
           onClick={onOpenFolder}
           title={
             hasWorkspace

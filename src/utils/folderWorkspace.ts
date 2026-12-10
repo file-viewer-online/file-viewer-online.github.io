@@ -97,6 +97,27 @@ function sortWorkspaceEntries(entries: WorkspaceFileEntry[]): void {
   entries.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+export function supportsDirectorySelection(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return false;
+  }
+  if (typeof window.showDirectoryPicker === 'function') {
+    return true;
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    const match = ua.match(/OS (\d+)[._](\d+)/);
+    if (match) {
+      const major = Number(match[1]);
+      const minor = Number(match[2]);
+      if (major < 18 || (major === 18 && minor < 4)) {
+        return false;
+      }
+    }
+  }
+  return 'webkitdirectory' in document.createElement('input');
+}
+
 export async function openDirectoryFromPicker(): Promise<WorkspaceFolder> {
   if (typeof window === 'undefined' || typeof window.showDirectoryPicker !== 'function') {
     throw new Error('Directory picker API is unavailable');

@@ -43,7 +43,10 @@ export function LandingView({
           <div className="dv-dropzone-icon" aria-hidden="true">
             <FileUp size={32} strokeWidth={1.5} />
           </div>
-          <p className="dv-dropzone-heading">Drop files or a folder here</p>
+          <p className="dv-dropzone-heading">
+            <span className="dv-hide-mobile">Drop files or a folder here</span>
+            <span className="dv-show-mobile">Tap to open a file</span>
+          </p>
           <p className="dv-dropzone-sub">
             CSV, XLS/XLSX, Parquet, PDF, OFD, DOCX, PPTX, EPUB/MOBI/AZW3, GPX, XMind, PSD, RAW, 3D, Media, Archives &amp; Hex
             <br />
@@ -53,7 +56,7 @@ export function LandingView({
             <span className="dv-btn dv-btn--primary dv-browse-btn">Browse files</span>
             <button
               type="button"
-              className="dv-btn dv-browse-btn"
+              className="dv-btn dv-browse-btn dv-hide-mobile"
               id="open-folder-trigger"
               onClick={(e) => {
                 e.stopPropagation();

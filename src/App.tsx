@@ -45,6 +45,7 @@ import {
   extractDroppedEntriesSync,
   MAX_WORKSPACE_FILES,
   openDirectoryFromPicker,
+  supportsDirectorySelection,
   type WorkspaceFileEntry,
   type WorkspaceFolder,
 } from './utils/folderWorkspace';
@@ -293,6 +294,7 @@ export default function App() {
   const tabsRef = useRef<OpenFileTab[]>(tabs);
   tabsRef.current = tabs;
   const wsOpenSeqRef = useRef(0);
+  const canSelectDirectory = useMemo(() => supportsDirectorySelection(), []);
 
   const notify = useCallback((message: string, tone: ToastTone = 'info') => {
     setToast({ message, tone });
@@ -474,15 +476,17 @@ export default function App() {
   }, []);
 
   const triggerFolderPicker = useCallback(async () => {
-    try {
-      const picked = await openDirectoryFromPicker();
-      activateWorkspaceFolder(picked);
-      return;
-    } catch (err) {
-      if ((err as DOMException)?.name === 'AbortError') {
+    if (typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function') {
+      try {
+        const picked = await openDirectoryFromPicker();
+        activateWorkspaceFolder(picked);
         return;
+      } catch (err) {
+        if ((err as DOMException)?.name === 'AbortError') {
+          return;
+        }
+        // Fall back to <input webkitdirectory> if showDirectoryPicker fails
       }
-      // Fall back to <input webkitdirectory> if showDirectoryPicker fails or is unavailable
     }
     folderInputRef.current?.click();
   }, [activateWorkspaceFolder]);
@@ -1489,7 +1493,7 @@ export default function App() {
             onCloseTab={handleCloseTab}
             onCloseAllTabs={handleCloseAllTabs}
             onOpenPicker={triggerFilePicker}
-            onOpenFolder={() => void triggerFolderPicker()}
+            onOpenFolder={canSelectDirectory ? () => void triggerFolderPicker() : undefined}
             onCloseFolder={closeWorkspaceFolder}
             onSelectWorkspaceFile={(entry, pin) => void openWorkspaceFile(entry, pin)}
             onOpenUrl={(url) => void openFromUrl(url)}

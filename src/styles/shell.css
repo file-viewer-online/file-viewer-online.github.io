@@ -43,8 +43,14 @@
 }
 
 .dv-brand-icon {
+  width: 22px;
+  height: 22px;
   color: var(--accent);
   flex-shrink: 0;
+}
+
+.dv-show-mobile {
+  display: none;
 }
 
 .dv-brand:hover .dv-brand-text {
@@ -85,7 +91,7 @@
   scrollbar-width: none;
   min-width: 0;
   flex: 1;
-  padding: 4px 0;
+  padding: 4px 2px;
 }
 
 .dv-tabs-scroll::-webkit-scrollbar {
@@ -97,13 +103,13 @@
   align-items: center;
   gap: 7px;
   height: 31px;
-  padding: 0 8px 0 10px;
+  padding: 0 10px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12.5px;
-  max-width: 220px;
+  max-width: min(220px, calc(100% - 2px));
   flex-shrink: 0;
   cursor: pointer;
   user-select: none;
@@ -125,6 +131,8 @@
 }
 
 .dv-tab-name {
+  min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -136,8 +144,8 @@
 }
 
 .dv-tab-close {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 4px;
   display: inline-flex;
   align-items: center;
@@ -757,9 +765,22 @@
     gap: 6px;
   }
 
+  .dv-brand {
+    padding: 0;
+    width: 34px;
+    height: 34px;
+    justify-content: center;
+    border-radius: 8px;
+  }
+
+  .dv-brand-icon {
+    width: 32px;
+    height: 32px;
+  }
+
   .dv-topbar .dv-btn {
-    min-height: 36px;
-    min-width: 36px;
+    min-height: 34px;
+    min-width: 34px;
   }
 
   .dv-ws-topbar-toggle {
@@ -769,12 +790,14 @@
 
   .dv-tab {
     height: 34px;
-    max-width: 170px;
+    max-width: min(190px, calc(100% - 2px));
+    padding: 0 10px;
+    gap: 6px;
   }
 
   .dv-tab-close {
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
   }
 
   .dv-tab-add {
@@ -945,6 +968,14 @@
 }
 
 @media (max-width: 768px) {
+  .dv-hide-mobile {
+    display: none !important;
+  }
+
+  .dv-show-mobile {
+    display: inline;
+  }
+
   .dv-focus-restore-btn {
     width: 38px;
     height: 38px;

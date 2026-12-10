@@ -848,11 +848,17 @@ export default function XmindViewer({ tab, onNotify, searchInputRef }: ViewerPro
               </g>
             </svg>
           )}
+        </div>
+      )}
 
-          {selectedNode && (
-            <div className="dv-xm-float-card">
-              <div className="dv-xm-float-head">
-                <strong>{selectedNode.title}</strong>
+      {!loading && activeSheet && (
+        <footer className="dv-status-bar">
+          <div className="dv-status-left">
+            {selectedNode ? (
+              <>
+                <span className="dv-status-val" title={selectedNode.title}>
+                  {selectedNode.title}
+                </span>
                 <button
                   type="button"
                   className="dv-json-mini-btn"
@@ -869,34 +875,41 @@ export default function XmindViewer({ tab, onNotify, searchInputRef }: ViewerPro
                 >
                   <Copy size={10} /> Branch MD
                 </button>
-              </div>
-              {selectedNode.labels && selectedNode.labels.length > 0 && (
-                <div className="dv-xm-float-labels">
-                  {selectedNode.labels.map((l, i) => (
-                    <span key={i} className="dv-stat-pill">
-                      {l}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {selectedNode.notes && <p className="dv-xm-float-notes">{selectedNode.notes}</p>}
-              {selectedNode.href && (
-                <a
-                  href={selectedNode.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="dv-xm-float-link"
-                >
-                  <ExternalLink size={11} />
-                  <span>{selectedNode.href}</span>
-                </a>
-              )}
-              <div className="dv-xm-float-hint">
-                Arrows move · Space collapse · Double-click expand · C copy branch
-              </div>
-            </div>
-          )}
-        </div>
+                {selectedNode.href && (
+                  <a
+                    href={selectedNode.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="dv-json-mini-btn"
+                    style={{ textDecoration: 'none' }}
+                    title={selectedNode.href}
+                  >
+                    <ExternalLink size={10} /> Open
+                  </a>
+                )}
+                {selectedNode.labels && selectedNode.labels.length > 0 && (
+                  <span className="dv-status-muted">[{selectedNode.labels.join(', ')}]</span>
+                )}
+                {selectedNode.notes && (
+                  <span className="dv-status-muted dv-xm-status-note" title={selectedNode.notes}>
+                    · {selectedNode.notes}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="dv-status-muted">
+                Click a topic to select · Double-click to expand or collapse
+              </span>
+            )}
+          </div>
+          <div className="dv-status-right dv-hide-mobile">
+            <span className="dv-status-muted">
+              {mode === 'map'
+                ? 'Arrows move · Space collapse · Double-click expand · C copy branch'
+                : 'Click topic to select · / to search'}
+            </span>
+          </div>
+        </footer>
       )}
     </div>
   );
