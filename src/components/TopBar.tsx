@@ -19,6 +19,37 @@ interface TopBarProps {
   onHideHeader?: () => void;
 }
 
+function SidebarToggleGlyph({ open }: { open: boolean }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <rect
+        x="2"
+        y="3"
+        width="14"
+        height="12"
+        rx="2.25"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      {open ? (
+        <path
+          d="M2.7 5.25C2.7 4.39 3.39 3.7 4.25 3.7H7V14.3H4.25C3.39 14.3 2.7 13.61 2.7 12.75V5.25Z"
+          fill="currentColor"
+        />
+      ) : (
+        <line
+          x1="7"
+          y1="3.4"
+          x2="7"
+          y2="14.6"
+          stroke="currentColor"
+          strokeWidth="1.4"
+        />
+      )}
+    </svg>
+  );
+}
+
 export function TopBar({
   tabs,
   activeTabId,
@@ -67,6 +98,23 @@ export function TopBar({
           </svg>
           <span className="dv-brand-text">File Viewer</span>
         </button>
+
+        {hasWorkspace && (
+          <button
+            type="button"
+            className={`dv-ws-topbar-toggle ${workspaceSidebarOpen ? 'is-open' : ''}`}
+            onClick={onToggleWorkspaceSidebar}
+            aria-label={workspaceSidebarOpen ? 'Hide folder sidebar' : 'Show folder sidebar'}
+            aria-expanded={workspaceSidebarOpen}
+            title={
+              workspaceSidebarOpen
+                ? 'Hide sidebar (Ctrl/Cmd + B)'
+                : 'Show sidebar (Ctrl/Cmd + B)'
+            }
+          >
+            <SidebarToggleGlyph open={workspaceSidebarOpen} />
+          </button>
+        )}
 
         {tabs.length > 0 && (
           <>
@@ -148,15 +196,14 @@ export function TopBar({
 
         <button
           type="button"
-          className={`dv-btn dv-btn--icon ${hasWorkspace && workspaceSidebarOpen ? 'is-active' : 'dv-btn--ghost'}`}
-          onClick={hasWorkspace ? onToggleWorkspaceSidebar : onOpenFolder}
+          className="dv-btn dv-btn--icon dv-btn--ghost"
+          onClick={onOpenFolder}
           title={
             hasWorkspace
-              ? 'Toggle folder sidebar (Ctrl/Cmd + B)'
+              ? 'Open another folder (Ctrl/Cmd + Shift + O)'
               : 'Open local folder (Ctrl/Cmd + Shift + O)'
           }
-          aria-label={hasWorkspace ? 'Toggle folder sidebar' : 'Open folder'}
-          aria-expanded={hasWorkspace ? workspaceSidebarOpen : undefined}
+          aria-label={hasWorkspace ? 'Open another folder' : 'Open folder'}
         >
           <FolderOpen size={15} />
         </button>

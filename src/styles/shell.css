@@ -51,6 +51,31 @@
   text-decoration: underline;
 }
 
+.dv-ws-topbar-toggle {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease, transform 100ms ease;
+}
+
+.dv-ws-topbar-toggle:hover,
+.dv-ws-topbar-toggle:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.dv-ws-topbar-toggle:active {
+  transform: scale(0.95);
+}
+
 .dv-tabs-scroll {
   display: flex;
   align-items: center;
@@ -737,6 +762,11 @@
     min-width: 36px;
   }
 
+  .dv-ws-topbar-toggle {
+    width: 34px;
+    height: 34px;
+  }
+
   .dv-tab {
     height: 34px;
     max-width: 170px;
@@ -855,42 +885,51 @@
   position: relative;
 }
 
+/* Sidebar expand handle: hidden in normal mode (toggles live in header/toolbar) and shown softly in Focus Mode */
 .dv-sidebar-edge-btn {
-  position: absolute;
-  top: 14px;
-  z-index: 18;
-  width: 28px;
-  height: 34px;
+  display: none;
+}
+
+.dv-app.is-header-hidden .dv-sidebar-edge-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border-hairline);
-  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  z-index: 58;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border-hairline) 85%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 76%, transparent);
   color: var(--text-secondary);
-  box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  opacity: 0.6;
-  transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease;
+  box-shadow: var(--shadow-xs);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0.48;
+  transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
 }
 
-.dv-sidebar-edge-btn.is-left {
-  left: 0;
-  border-left: none;
-  border-radius: 0 8px 8px 0;
+.dv-app.is-header-hidden .dv-sidebar-edge-btn.is-left {
+  left: max(12px, env(safe-area-inset-left));
+  right: auto;
 }
 
-.dv-sidebar-edge-btn.is-right {
-  right: 0;
-  border-right: none;
-  border-radius: 8px 0 0 8px;
+.dv-app.is-header-hidden .dv-sidebar-edge-btn.is-right {
+  right: max(124px, calc(env(safe-area-inset-right) + 124px));
+  left: auto;
 }
 
-.dv-sidebar-edge-btn:hover,
-.dv-sidebar-edge-btn:focus-visible {
+.dv-app.is-header-hidden .dv-sidebar-edge-btn:hover,
+.dv-app.is-header-hidden .dv-sidebar-edge-btn:focus-visible {
   opacity: 1;
   color: var(--text-primary);
   background: var(--bg-surface);
+  border-color: var(--border-strong);
+}
+
+.dv-app.is-header-hidden .dv-sidebar-edge-btn:active {
+  transform: scale(0.95);
 }
 
 @media (max-width: 900px) {
@@ -914,32 +953,16 @@
     opacity: 0.86;
   }
 
-  /* On mobile, hide edge expand handles while toolbar is visible so they never cover text */
-  .dv-sidebar-edge-btn {
-    display: none;
-  }
-
-  /* In mobile Focus mode (header hidden), show a symmetric floating corner button */
   .dv-app.is-header-hidden .dv-sidebar-edge-btn {
-    display: inline-flex;
-    position: fixed;
-    top: max(10px, env(safe-area-inset-top));
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 36px;
     border-radius: 999px;
-    border: 1px solid var(--border-strong);
-    z-index: 58;
-    opacity: 0.86;
-  }
-
-  .dv-app.is-header-hidden .dv-sidebar-edge-btn.is-left {
-    left: max(12px, env(safe-area-inset-left));
-    right: auto;
+    border-color: var(--border-strong);
+    opacity: 0.72;
   }
 
   .dv-app.is-header-hidden .dv-sidebar-edge-btn.is-right {
     right: max(58px, calc(env(safe-area-inset-right) + 58px));
-    left: auto;
   }
 
   .dv-app.is-header-hidden .dv-doc-scroll,

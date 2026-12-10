@@ -20,7 +20,6 @@ import {
   MoreVertical,
   Music,
   PanelLeftClose,
-  PanelLeftOpen,
   Search,
   Box,
   X,
@@ -233,7 +232,25 @@ export function WorkspaceSidebar({
           aria-label="Show folder sidebar"
           title="Show folder sidebar (Ctrl/Cmd + B)"
         >
-          <PanelLeftOpen size={15} />
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <rect
+              x="2"
+              y="3"
+              width="14"
+              height="12"
+              rx="2.25"
+              stroke="currentColor"
+              strokeWidth="1.4"
+            />
+            <line
+              x1="7"
+              y1="3.4"
+              x2="7"
+              y2="14.6"
+              stroke="currentColor"
+              strokeWidth="1.4"
+            />
+          </svg>
         </button>
       )}
 
