@@ -11,13 +11,19 @@ import {
   Folder,
   FolderOpen,
   List,
+  Lock,
   Search,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FormatBadge } from '../components/FormatBadge';
-import type { FileKind, ViewerProps } from '../types';
-import { loadArchive, type ArchiveEntryMeta, type LoadedArchive } from '../utils/archiveParser';
+import { getTabArrayBuffer, type FileKind, type ViewerProps } from '../types';
+import {
+  ArchivePasswordRequiredError,
+  loadArchive,
+  type ArchiveEntryMeta,
+  type LoadedArchive,
+} from '../utils/archiveParser';
 import { downloadBlob } from '../utils/clipboard';
 import { decodeBuffer } from '../utils/encoding';
 import { getMimeType } from '../utils/fileDetect';
@@ -73,6 +79,7 @@ function matchesCategory(kind: FileKind, filter: ArchiveFilter): boolean {
       kind === 'docx' ||
       kind === 'doc' ||
       kind === 'pdf' ||
+      kind === 'ofd' ||
       kind === 'pptx' ||
       kind === 'epub' ||
       kind === 'xmind' ||
@@ -87,10 +94,11 @@ function matchesCategory(kind: FileKind, filter: ArchiveFilter): boolean {
       kind === 'audio' ||
       kind === 'video' ||
       kind === 'font' ||
-      kind === 'model3d'
+      kind === 'model3d' ||
+      kind === 'uasset'
     );
   }
-  return kind === 'csv' || kind === 'xlsx' || kind === 'json' || kind === 'sqlite';
+  return kind === 'csv' || kind === 'xlsx' || kind === 'json' || kind === 'sqlite' || kind === 'gpx';
 }
 
 function buildArchiveTree(entries: ArchiveEntryMeta[], sortBy: ArchiveSort): TreeFolderNode {
@@ -193,29 +201,44 @@ export default function ZipViewer({
 
   const [query, setQuery] = useState('');
   const [busyPath, setBusyPath] = useState<string | null>(null);
+  const [passwordNeeded, setPasswordNeeded] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [activePassword, setActivePassword] = useState<string | undefined>(undefined);
+  const [unlockSeq, setUnlockSeq] = useState(0);
 
   const archiveRef = useRef<LoadedArchive | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    setActivePassword(undefined);
+    setPasswordInput('');
+    setPasswordNeeded(false);
+  }, [tab.id, tab.buffer, tab.blob]);
+
+  useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setPasswordNeeded(false);
+    archiveRef.current?.dispose?.();
     archiveRef.current = null;
     setSkillMdPath(undefined);
     setSelectedEntry(null);
     setPreview(null);
     setCategoryFilter('all');
 
-    loadArchive(tab.name, tab.buffer)
+    getTabArrayBuffer(tab)
+      .then((buf) => loadArchive(tab.name, buf, activePassword))
       .then((loaded) => {
-        if (cancelled) return;
+        if (cancelled) {
+          loaded.dispose?.();
+          return;
+        }
         archiveRef.current = loaded;
         setArchiveType(loaded.archiveType);
         setEntries(loaded.entries);
         setSkillMdPath(loaded.skillMdPath);
 
-        // Expand top-level directories automatically
         const topDirs = new Set<string>();
         for (const e of loaded.entries) {
           const parts = e.path.split('/').filter(Boolean);
@@ -223,7 +246,6 @@ export default function ZipViewer({
         }
         setExpandedDirs(topDirs);
 
-        // Auto-select SKILL.md, README.md, or first openable file for immediate right-pane preview
         const readmeEntry = loaded.entries.find(
           (e) => e.canOpen && /^readme\.md$/i.test(e.baseName)
         );
@@ -236,15 +258,22 @@ export default function ZipViewer({
       })
       .catch((err) => {
         if (cancelled) return;
+        if (err instanceof ArchivePasswordRequiredError) {
+          setPasswordNeeded(true);
+          setError(activePassword ? err.message : null);
+          setLoading(false);
+          return;
+        }
         setError(err instanceof Error ? err.message : 'Failed to read archive');
         setLoading(false);
       });
 
     return () => {
       cancelled = true;
+      archiveRef.current?.dispose?.();
       archiveRef.current = null;
     };
-  }, [tab.id, tab.name, tab.buffer]);
+  }, [tab, activePassword, unlockSeq]);
 
   // Inline quick-preview loader for selected file
   useEffect(() => {
@@ -590,6 +619,40 @@ export default function ZipViewer({
         <div className="dv-state-box">
           <div className="dv-spinner" />
           <span>Reading {archiveBadge} archive…</span>
+        </div>
+      ) : passwordNeeded ? (
+        <div className="dv-state-box">
+          <Lock size={24} />
+          <p>This archive is encrypted. Enter its password to inspect entries locally.</p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!passwordInput) return;
+              setActivePassword(passwordInput);
+              setUnlockSeq((s) => s + 1);
+            }}
+            style={{ display: 'flex', gap: 8, alignItems: 'center' }}
+          >
+            <input
+              type="password"
+              className="dv-search-input"
+              style={{
+                width: 220,
+                height: 32,
+                padding: '0 10px',
+                border: '1px solid var(--border-strong)',
+                borderRadius: 6,
+                background: 'var(--bg-surface)',
+              }}
+              placeholder="Archive password…"
+              aria-label="Archive password"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+            />
+            <button type="submit" className="dv-btn dv-btn--primary" disabled={!passwordInput}>
+              Unlock archive
+            </button>
+          </form>
         </div>
       ) : entries.length === 0 && !error ? (
         <div className="dv-state-box">

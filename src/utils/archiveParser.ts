@@ -3,6 +3,13 @@ import { validateFilePreRead } from './fileGuard';
 
 const MAX_DECOMPRESSED_BYTES = 250 * 1024 * 1024;
 
+export class ArchivePasswordRequiredError extends Error {
+  constructor(message = 'This archive is password-protected.') {
+    super(message);
+    this.name = 'ArchivePasswordRequiredError';
+  }
+}
+
 export interface ArchiveEntryMeta {
   path: string;
   baseName: string;
@@ -14,15 +21,37 @@ export interface ArchiveEntryMeta {
 }
 
 export interface LoadedArchive {
-  archiveType: 'zip' | 'skill' | 'tar' | 'tar.gz' | 'gz';
+  archiveType:
+    | 'zip'
+    | 'skill'
+    | 'tar'
+    | 'tar.gz'
+    | 'gz'
+    | '7z'
+    | 'rar'
+    | 'tar.bz2'
+    | 'bz2'
+    | 'tar.xz'
+    | 'xz'
+    | 'tar.zst'
+    | 'zst'
+    | 'cab';
   entries: ArchiveEntryMeta[];
   skillMdPath?: string;
   extractEntry: (path: string) => Promise<ArrayBuffer>;
+  dispose?: () => void;
 }
 
 export function inferKindFromPath(path: string): FileKind {
   const lower = path.toLowerCase();
-  if (lower.endsWith('.tar.gz')) return 'zip';
+  if (
+    lower.endsWith('.tar.gz') ||
+    lower.endsWith('.tar.bz2') ||
+    lower.endsWith('.tar.xz') ||
+    lower.endsWith('.tar.zst')
+  ) {
+    return 'zip';
+  }
   const base = lower.split('/').pop() ?? '';
   if (
     base === 'dockerfile' ||
@@ -56,6 +85,12 @@ export function inferKindFromPath(path: string): FileKind {
     case 'xmind':
       return 'xmind';
     case 'epub':
+    case 'mobi':
+    case 'azw':
+    case 'azw3':
+    case 'kf8':
+    case 'prc':
+    case 'fb2':
       return 'epub';
     case 'srt':
     case 'vtt':
@@ -88,6 +123,11 @@ export function inferKindFromPath(path: string): FileKind {
     case 'blend1':
     case 'blend2':
       return 'model3d';
+    case 'uasset':
+    case 'umap':
+      return 'uasset';
+    case 'gpx':
+      return 'gpx';
     case 'log':
     case 'out':
     case 'err':
@@ -102,6 +142,8 @@ export function inferKindFromPath(path: string): FileKind {
       return 'pptx';
     case 'pdf':
       return 'pdf';
+    case 'ofd':
+      return 'ofd';
     case 'md':
     case 'markdown':
     case 'mdx':
@@ -143,9 +185,12 @@ export function inferKindFromPath(path: string): FileKind {
       return 'audio';
     case 'mp4':
     case 'webm':
+    case 'mkv':
     case 'mov':
     case 'm4v':
     case 'ogv':
+    case '3gp':
+    case '3g2':
       return 'video';
     case 'eml':
     case 'mhtml':
@@ -160,7 +205,71 @@ export function inferKindFromPath(path: string): FileKind {
     case 'tar':
     case 'tgz':
     case 'gz':
+    case '7z':
+    case 'rar':
+    case 'bz2':
+    case 'tbz2':
+    case 'xz':
+    case 'txz':
+    case 'zst':
+    case 'tzst':
+    case 'cab':
       return 'zip';
+    case 'bin':
+    case 'exe':
+    case 'dll':
+    case 'so':
+    case 'dylib':
+    case 'elf':
+    case 'wasm':
+    case 'class':
+    case 'dex':
+    case 'pyc':
+    case 'pyo':
+    case 'o':
+    case 'a':
+    case 'lib':
+    case 'sys':
+    case 'drv':
+    case 'msi':
+    case 'dmg':
+    case 'pkg':
+    case 'iso':
+    case 'img':
+    case 'vhd':
+    case 'vhdx':
+    case 'vmdk':
+    case 'dat':
+    case 'pak':
+    case 'vpk':
+    case 'sav':
+    case 'rom':
+    case 'dwg':
+    case 'heic':
+    case 'heif':
+    case 'xlsb':
+    case 'ppt':
+    case 'pages':
+    case 'numbers':
+    case 'key':
+    case 'mdb':
+    case 'accdb':
+    case 'ai':
+    case 'indd':
+    case 'sketch':
+    case 'fig':
+    case 'xd':
+    case 'apk':
+    case 'aab':
+    case 'ipa':
+    case 'jar':
+    case 'war':
+    case 'ear':
+    case 'crx':
+    case 'xpi':
+    case 'whl':
+    case 'nupkg':
+      return 'binary';
     default:
       return 'code';
   }
@@ -250,7 +359,6 @@ function parseTarBuffer(bytes: Uint8Array): {
   let paxPath: string | null = null;
 
   while (offset + 512 <= bytes.length) {
-    // Check for empty zero block
     let allZero = true;
     for (let i = 0; i < 512; i += 1) {
       if (bytes[offset + i] !== 0) {
@@ -322,32 +430,289 @@ function parseTarBuffer(bytes: Uint8Array): {
 
 function findBestSkillMd(entries: ArchiveEntryMeta[]): string | undefined {
   const candidates = entries
-    .filter((e) => (e.baseName.toLowerCase() === 'skill.md'))
+    .filter((e) => e.baseName.toLowerCase() === 'skill.md')
     .sort((a, b) => a.path.split('/').length - b.path.split('/').length);
   return candidates[0]?.path;
 }
 
-export async function loadArchive(name: string, buffer: ArrayBuffer): Promise<LoadedArchive> {
+function hasUstarMagic(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 262 &&
+    String.fromCharCode(
+      bytes[257],
+      bytes[258],
+      bytes[259],
+      bytes[260],
+      bytes[261]
+    ) === 'ustar'
+  );
+}
+
+let libarchiveInitialized = false;
+
+interface LibarchiveCompressedFile {
+  name: string;
+  size: number;
+  extract: () => Promise<File>;
+}
+
+async function loadWithLibarchive(
+  name: string,
+  buffer: ArrayBuffer,
+  archiveType: LoadedArchive['archiveType'],
+  password?: string
+): Promise<LoadedArchive> {
+  const { Archive } = await import('libarchive.js');
+  if (!libarchiveInitialized) {
+    const workerUrl =
+      typeof window !== 'undefined'
+        ? new URL('./libarchive/worker-bundle.js', window.location.href).href
+        : './libarchive/worker-bundle.js';
+    Archive.init({ workerUrl });
+    libarchiveInitialized = true;
+  }
+
+  const archive = await Archive.open(new File([buffer], name));
+  try {
+    if (password) {
+      await archive.usePassword(password);
+    }
+
+    const encrypted = await archive.hasEncryptedData().catch(() => null);
+    if (encrypted === true && !password) {
+      await archive.close().catch(() => {});
+      throw new ArchivePasswordRequiredError();
+    }
+
+    const rawItems = (await archive.getFilesArray()) as Array<{
+      file: LibarchiveCompressedFile | string;
+      path: string;
+    }>;
+
+    const entries: ArchiveEntryMeta[] = [];
+    const fileMap = new Map<string, LibarchiveCompressedFile>();
+    const extractedCache = new Map<string, ArrayBuffer>();
+
+    for (const item of rawItems) {
+      if (!item.file || typeof item.file === 'string' || typeof item.file.extract !== 'function') {
+        continue;
+      }
+      const cf = item.file;
+      const relPath = `${item.path}${cf.name}`.replace(/^\.\//, '');
+      if (
+        !relPath ||
+        relPath.endsWith('/') ||
+        relPath.startsWith('__MACOSX/') ||
+        cf.name.startsWith('._')
+      ) {
+        continue;
+      }
+      const size = Math.max(0, Number(cf.size) || 0);
+      const check = validateFilePreRead(cf.name, size);
+      fileMap.set(relPath, cf);
+      entries.push({
+        path: relPath,
+        baseName: cf.name,
+        size,
+        inferredKind: inferKindFromPath(relPath),
+        canOpen: check.status !== 'block',
+        openDisabledReason: check.status === 'block' ? check.reason : undefined,
+      });
+    }
+
+    if (entries.length === 0 && encrypted === true) {
+      await archive.close().catch(() => {});
+      throw new ArchivePasswordRequiredError(
+        password ? 'Incorrect password or encrypted headers.' : undefined
+      );
+    }
+
+    entries.sort((a, b) => a.path.localeCompare(b.path));
+
+    return {
+      archiveType,
+      entries,
+      skillMdPath: findBestSkillMd(entries),
+      extractEntry: async (entryPath: string) => {
+        const cached = extractedCache.get(entryPath);
+        if (cached) return cached;
+        const cf = fileMap.get(entryPath);
+        if (!cf) throw new Error('Entry not found in archive');
+        try {
+          const file = await cf.extract();
+          const ab = await file.arrayBuffer();
+          extractedCache.set(entryPath, ab);
+          return ab;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          if (/passphrase|password|encrypt|wrong/i.test(msg)) {
+            throw new ArchivePasswordRequiredError(
+              password ? 'Incorrect archive password.' : 'Password required to decrypt entry.'
+            );
+          }
+          throw err;
+        }
+      },
+      dispose: () => {
+        void archive.close().catch(() => {});
+      },
+    };
+  } catch (err) {
+    await archive.close().catch(() => {});
+    throw err;
+  }
+}
+
+export async function loadArchive(
+  name: string,
+  buffer: ArrayBuffer,
+  password?: string
+): Promise<LoadedArchive> {
   const lower = name.toLowerCase();
   const head = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 512));
+
+  const is7z =
+    (head.length >= 6 &&
+      head[0] === 0x37 &&
+      head[1] === 0x7a &&
+      head[2] === 0xbc &&
+      head[3] === 0xaf &&
+      head[4] === 0x27 &&
+      head[5] === 0x1c) ||
+    lower.endsWith('.7z');
+
+  const isRar =
+    (head.length >= 4 &&
+      head[0] === 0x52 &&
+      head[1] === 0x61 &&
+      head[2] === 0x72 &&
+      head[3] === 0x21) ||
+    lower.endsWith('.rar');
+
+  const isBzip2 =
+    (head.length >= 3 && head[0] === 0x42 && head[1] === 0x5a && head[2] === 0x68) ||
+    lower.endsWith('.tar.bz2') ||
+    lower.endsWith('.tbz2') ||
+    lower.endsWith('.bz2');
+
+  const isXz =
+    (head.length >= 6 &&
+      head[0] === 0xfd &&
+      head[1] === 0x37 &&
+      head[2] === 0x7a &&
+      head[3] === 0x58 &&
+      head[4] === 0x5a &&
+      head[5] === 0x00) ||
+    lower.endsWith('.tar.xz') ||
+    lower.endsWith('.txz') ||
+    lower.endsWith('.xz');
+
+  const isZstd =
+    (head.length >= 4 &&
+      head[0] === 0x28 &&
+      head[1] === 0xb5 &&
+      head[2] === 0x2f &&
+      head[3] === 0xfd) ||
+    lower.endsWith('.tar.zst') ||
+    lower.endsWith('.tzst') ||
+    lower.endsWith('.zst');
+
+  const isCab =
+    (head.length >= 8 &&
+      head[0] === 0x4d &&
+      head[1] === 0x53 &&
+      head[2] === 0x43 &&
+      head[3] === 0x46 &&
+      head[4] === 0 &&
+      head[5] === 0 &&
+      head[6] === 0 &&
+      head[7] === 0) ||
+    lower.endsWith('.cab');
+
   const isGzip = head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b;
-  const isUstarTar =
-    head.length >= 262 &&
-    String.fromCharCode(head[257], head[258], head[259], head[260], head[261]) === 'ustar';
+  const isUstarTar = hasUstarMagic(head);
+
+  // Zstandard fast path via bundled fzstd
+  if (isZstd && !isGzip && !isUstarTar) {
+    const { decompress } = await import('fzstd');
+    const decompressed = decompress(new Uint8Array(buffer));
+    if (decompressed.byteLength > MAX_DECOMPRESSED_BYTES) {
+      throw new Error('Decompressed Zstandard stream exceeds 250 MB browser memory limit.');
+    }
+    const tar = lower.endsWith('.tar.zst') || lower.endsWith('.tzst') || hasUstarMagic(decompressed);
+    if (tar) {
+      const { entries, slices } = parseTarBuffer(decompressed);
+      return {
+        archiveType: 'tar.zst',
+        entries,
+        skillMdPath: findBestSkillMd(entries),
+        extractEntry: async (path) => {
+          const sl = slices.get(path);
+          if (!sl) throw new Error('Entry not found in archive');
+          return decompressed.slice(sl.offset, sl.offset + sl.size).buffer;
+        },
+      };
+    }
+
+    const base =
+      (name.split('/').pop() ?? 'decompressed.bin')
+        .replace(/\.tzst$/i, '.tar')
+        .replace(/\.zst$/i, '') || 'decompressed.bin';
+    const check = validateFilePreRead(base, decompressed.byteLength);
+    return {
+      archiveType: 'zst',
+      entries: [
+        {
+          path: base,
+          baseName: base,
+          size: decompressed.byteLength,
+          compressedSize: buffer.byteLength,
+          inferredKind: inferKindFromPath(base),
+          canOpen: check.status !== 'block',
+          openDisabledReason: check.status === 'block' ? check.reason : undefined,
+        },
+      ],
+      extractEntry: async () =>
+        decompressed.buffer.slice(
+          decompressed.byteOffset,
+          decompressed.byteOffset + decompressed.byteLength
+        ) as ArrayBuffer,
+    };
+  }
+
+  // 7z, RAR, BZIP2, XZ, CAB via libarchive.js WASM worker
+  if (is7z || isRar || isBzip2 || isXz || isCab) {
+    const type: LoadedArchive['archiveType'] = is7z
+      ? '7z'
+      : isRar
+      ? 'rar'
+      : isCab
+      ? 'cab'
+      : isBzip2
+      ? lower.endsWith('.tar.bz2') || lower.endsWith('.tbz2')
+        ? 'tar.bz2'
+        : 'bz2'
+      : lower.endsWith('.tar.xz') || lower.endsWith('.txz')
+      ? 'tar.xz'
+      : 'xz';
+
+    try {
+      return await loadWithLibarchive(name, buffer, type, password);
+    } catch (err) {
+      if (err instanceof ArchivePasswordRequiredError) throw err;
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      if ((type === 'bz2' || type === 'xz') && /unrecognized archive format/i.test(msg)) {
+        throw new Error(
+          `Single-file .${type} streams without a .tar container are not supported — package as .tar.${type}, .7z, .zip, or .zst.`
+        );
+      }
+      throw err;
+    }
+  }
 
   if (isGzip || lower.endsWith('.gz') || lower.endsWith('.tgz')) {
     const decompressed = await gunzipWithLimit(buffer);
-    const hasUstar =
-      decompressed.length >= 262 &&
-      String.fromCharCode(
-        decompressed[257],
-        decompressed[258],
-        decompressed[259],
-        decompressed[260],
-        decompressed[261]
-      ) === 'ustar';
-
-    if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz') || hasUstar) {
+    if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz') || hasUstarMagic(decompressed)) {
       const { entries, slices } = parseTarBuffer(decompressed);
       return {
         archiveType: 'tar.gz',
@@ -361,8 +726,8 @@ export async function loadArchive(name: string, buffer: ArrayBuffer): Promise<Lo
       };
     }
 
-    // Single GZIP compressed file
-    const rawBase = (name.split('/').pop() ?? 'decompressed.txt').replace(/\.gz$/i, '') || 'decompressed.txt';
+    const rawBase =
+      (name.split('/').pop() ?? 'decompressed.txt').replace(/\.gz$/i, '') || 'decompressed.txt';
     const check = validateFilePreRead(rawBase, decompressed.byteLength);
     return {
       archiveType: 'gz',

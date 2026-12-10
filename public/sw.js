@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'fvo-shell-v13';
-const ASSETS_CACHE = 'fvo-assets-v13';
+const SHELL_CACHE = 'fvo-shell-v14';
+const ASSETS_CACHE = 'fvo-assets-v14';
 const MAX_CACHED_ASSETS = 200;
 
 self.addEventListener('install', (event) => {
@@ -62,7 +62,8 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.includes('/assets/') ||
     url.pathname.includes('/draco/') ||
-    url.pathname.includes('/pdf/')
+    url.pathname.includes('/pdf/') ||
+    url.pathname.includes('/libarchive/')
   ) {
     event.respondWith(
       caches.match(request).then((cached) => {

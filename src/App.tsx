@@ -115,6 +115,9 @@ const FontViewer = lazyWithRetry(() => import('./viewers/FontViewer'));
 const HarViewer = lazyWithRetry(() => import('./viewers/HarViewer'));
 const SqliteViewer = lazyWithRetry(() => import('./viewers/SqliteViewer'));
 const PsdViewer = lazyWithRetry(() => import('./viewers/PsdViewer'));
+const BinaryViewer = lazyWithRetry(() => import('./viewers/BinaryViewer'));
+const GpxViewer = lazyWithRetry(() => import('./viewers/GpxViewer'));
+const OfdViewer = lazyWithRetry(() => import('./viewers/OfdViewer'));
 
 const CommandPalette = lazyWithRetry(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
@@ -216,12 +219,18 @@ function extForKind(kind: FileKind): string {
       return 'pptx';
     case 'pdf':
       return 'pdf';
+    case 'ofd':
+      return 'ofd';
+    case 'gpx':
+      return 'gpx';
     case 'image':
       return 'svg';
     case 'record':
       return 'eml';
     case 'zip':
       return 'zip';
+    case 'binary':
+      return 'bin';
     case 'code':
       return 'txt';
     default:
@@ -402,7 +411,8 @@ export default function App() {
             sniffedKind === 'video' ||
             sniffedKind === 'audio' ||
             sniffedKind === 'pdf' ||
-            sniffedKind === 'image';
+            sniffedKind === 'image' ||
+            sniffedKind === 'binary';
 
           if (shouldStreamBlob) {
             openBlobAsTab(file.name, file, headBuf);
@@ -673,7 +683,7 @@ export default function App() {
   const handleChangeKind = useCallback((id: string, kind: FileKind) => {
     setTabs((prev) => {
       const target = prev.find((t) => t.id === id);
-      if (target && target.buffer.byteLength === 0 && target.blob && kind !== 'csv' && kind !== 'pdf' && kind !== 'image' && kind !== 'audio' && kind !== 'video') {
+      if (target && target.buffer.byteLength === 0 && target.blob && kind !== 'csv' && kind !== 'pdf' && kind !== 'image' && kind !== 'audio' && kind !== 'video' && kind !== 'binary') {
         void target.blob.arrayBuffer().then((buf) => {
           setTabs((curr) =>
             curr.map((t) => (t.id === id ? { ...t, buffer: buf, kind } : t))
@@ -911,6 +921,10 @@ export default function App() {
         return <PptxViewer key={tab.id} {...props} />;
       case 'pdf':
         return <PdfViewer key={tab.id} {...props} />;
+      case 'ofd':
+        return <OfdViewer key={tab.id} {...props} />;
+      case 'gpx':
+        return <GpxViewer key={tab.id} {...props} />;
       case 'epub':
         return <EpubViewer key={tab.id} {...props} />;
       case 'markdown':
@@ -944,6 +958,8 @@ export default function App() {
         return <CodeViewer key={tab.id} {...props} />;
       case 'zip':
         return <ZipViewer key={tab.id} {...props} />;
+      case 'binary':
+        return <BinaryViewer key={tab.id} {...props} />;
     }
   };
 

@@ -1,4 +1,5 @@
 import type { FileKind } from '../types';
+import { detectBinarySignature, isLikelyBinaryBytes } from './binaryInspector';
 import { decodeBuffer, detectEncodingLabel } from './encoding';
 
 const EXT_MAP: Record<string, FileKind> = {
@@ -69,6 +70,9 @@ const EXT_MAP: Record<string, FileKind> = {
   uasset: 'uasset',
   umap: 'uasset',
 
+  // Routes & Spatial Tracks
+  gpx: 'gpx',
+
   // Logs
   log: 'log',
   out: 'log',
@@ -76,6 +80,7 @@ const EXT_MAP: Record<string, FileKind> = {
 
   // Documents & Presentations
   pdf: 'pdf',
+  ofd: 'ofd',
   docx: 'docx',
   odt: 'docx',
   rtf: 'docx',
@@ -146,6 +151,71 @@ const EXT_MAP: Record<string, FileKind> = {
   tar: 'zip',
   tgz: 'zip',
   gz: 'zip',
+  '7z': 'zip',
+  rar: 'zip',
+  bz2: 'zip',
+  tbz2: 'zip',
+  xz: 'zip',
+  txz: 'zip',
+  zst: 'zip',
+  tzst: 'zip',
+  cab: 'zip',
+
+  // Read-only Binary Inspector Extensions
+  bin: 'binary',
+  exe: 'binary',
+  dll: 'binary',
+  so: 'binary',
+  dylib: 'binary',
+  elf: 'binary',
+  wasm: 'binary',
+  class: 'binary',
+  dex: 'binary',
+  pyc: 'binary',
+  pyo: 'binary',
+  o: 'binary',
+  a: 'binary',
+  lib: 'binary',
+  sys: 'binary',
+  drv: 'binary',
+  msi: 'binary',
+  dmg: 'binary',
+  pkg: 'binary',
+  iso: 'binary',
+  img: 'binary',
+  vhd: 'binary',
+  vhdx: 'binary',
+  vmdk: 'binary',
+  dat: 'binary',
+  pak: 'binary',
+  vpk: 'binary',
+  sav: 'binary',
+  rom: 'binary',
+  dwg: 'binary',
+  heic: 'binary',
+  heif: 'binary',
+  xlsb: 'binary',
+  ppt: 'binary',
+  pages: 'binary',
+  numbers: 'binary',
+  key: 'binary',
+  mdb: 'binary',
+  accdb: 'binary',
+  ai: 'binary',
+  indd: 'binary',
+  sketch: 'binary',
+  fig: 'binary',
+  xd: 'binary',
+  apk: 'binary',
+  aab: 'binary',
+  ipa: 'binary',
+  jar: 'binary',
+  war: 'binary',
+  ear: 'binary',
+  crx: 'binary',
+  xpi: 'binary',
+  whl: 'binary',
+  nupkg: 'binary',
 
   // Code, Config, Subtitles, Certificates & Plain Text
   txt: 'code',
@@ -297,9 +367,12 @@ function asciiAt(bytes: Uint8Array, offset: number, len: number): string {
 
 function sniffZipOfficeKind(
   bytes: Uint8Array
-): 'docx' | 'xlsx' | 'pptx' | 'epub' | 'xmind' | 'model3d' | 'zip' {
+): 'docx' | 'xlsx' | 'pptx' | 'epub' | 'xmind' | 'model3d' | 'ofd' | 'zip' {
   const slice = bytes.subarray(0, Math.min(bytes.length, 65536));
   const ascii = new TextDecoder('latin1').decode(slice);
+  if (/ofd\.xml/i.test(ascii)) {
+    return 'ofd';
+  }
   if (ascii.includes('word/document.xml') || ascii.includes('word/')) {
     return 'docx';
   }
@@ -339,6 +412,11 @@ export function sniffTextKind(text: string): FileKind {
   // SVG XML
   if (/^(?:<\?xml[\s\S]{0,200}?\?>\s*)?<svg[\s>]/i.test(trimmedHead)) {
     return 'image';
+  }
+
+  // GPX GPS Exchange XML
+  if (/^(?:<\?xml[\s\S]{0,240}?\?>\s*)?<gpx[\s>]/i.test(trimmedHead)) {
+    return 'gpx';
   }
 
   // FictionBook 2 XML e-book
@@ -470,6 +548,7 @@ export function detectCodeLanguage(filename: string): string {
     case 'xml':
     case 'xsd':
     case 'xsl':
+    case 'gpx':
     case 'plist':
     case 'rss':
     case 'atom':
@@ -599,6 +678,10 @@ export function getMimeType(filename: string, kind: FileKind): string {
   switch (ext) {
     case 'pdf':
       return 'application/pdf';
+    case 'ofd':
+      return 'application/ofd';
+    case 'gpx':
+      return 'application/gpx+xml;charset=utf-8';
     case 'psd':
       return 'image/vnd.adobe.photoshop';
     case 'tif':
@@ -702,6 +785,21 @@ export function getMimeType(filename: string, kind: FileKind): string {
     case 'zip':
     case 'skill':
       return 'application/zip';
+    case '7z':
+      return 'application/x-7z-compressed';
+    case 'rar':
+      return 'application/vnd.rar';
+    case 'bz2':
+    case 'tbz2':
+      return 'application/x-bzip2';
+    case 'xz':
+    case 'txz':
+      return 'application/x-xz';
+    case 'zst':
+    case 'tzst':
+      return 'application/zstd';
+    case 'cab':
+      return 'application/vnd.ms-cab-compressed';
     case 'gz':
     case 'tgz':
       return 'application/gzip';
@@ -716,6 +814,19 @@ export function getMimeType(filename: string, kind: FileKind): string {
   }
 }
 
+const BINARY_ZIP_EXTS = new Set([
+  'apk',
+  'aab',
+  'ipa',
+  'jar',
+  'war',
+  'ear',
+  'crx',
+  'xpi',
+  'whl',
+  'nupkg',
+]);
+
 export function detectFileKind(name: string, buffer: ArrayBuffer): {
   kind: FileKind;
   detectedEncoding: string;
@@ -727,6 +838,15 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
 
   if (baseName.endsWith('.tar.gz')) {
     return { kind: 'zip', detectedEncoding: 'TAR.GZ Archive' };
+  }
+  if (baseName.endsWith('.tar.bz2')) {
+    return { kind: 'zip', detectedEncoding: 'TAR.BZ2 Archive' };
+  }
+  if (baseName.endsWith('.tar.xz')) {
+    return { kind: 'zip', detectedEncoding: 'TAR.XZ Archive' };
+  }
+  if (baseName.endsWith('.tar.zst')) {
+    return { kind: 'zip', detectedEncoding: 'TAR.ZST Archive' };
   }
 
   // PDF magic bytes
@@ -758,6 +878,7 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
   }
 
   // Blender (.blend / .blend1 / .blend2): raw BLENDER, Zstd (3.0+), or Gzip (2.x)
+  // Must run before generic ZSTD / GZIP archive detection.
   const isBlendExt = ext === 'blend' || ext === 'blend1' || ext === 'blend2';
   if (asciiAt(head, 0, 7) === 'BLENDER') {
     return { kind: 'model3d', detectedEncoding: 'Blender Scene' };
@@ -777,7 +898,61 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: 'uasset', detectedEncoding: ext === 'umap' ? 'Unreal Map' : 'Unreal Asset' };
   }
 
-  // GZIP / TAR archives
+  // Executables, bytecode, and compiled objects -> read-only Hex Inspector
+  if (
+    hasBytes(head, [0x7f, 0x45, 0x4c, 0x46]) ||
+    hasBytes(head, [0xfe, 0xed, 0xfa, 0xce]) ||
+    hasBytes(head, [0xfe, 0xed, 0xfa, 0xcf]) ||
+    hasBytes(head, [0xce, 0xfa, 0xed, 0xfe]) ||
+    hasBytes(head, [0xcf, 0xfa, 0xed, 0xfe]) ||
+    hasBytes(head, [0xca, 0xfe, 0xba, 0xbe]) ||
+    hasBytes(head, [0x00, 0x61, 0x73, 0x6d]) ||
+    asciiAt(head, 0, 4) === 'dex\n' ||
+    (asciiAt(head, 0, 2) === 'BC' && head[2] === 0xc0 && head[3] === 0xde) ||
+    (hasBytes(head, [0x4d, 0x5a]) && isLikelyBinaryBytes(head)) ||
+    (ext === 'obj' && isLikelyBinaryBytes(head))
+  ) {
+    const sig = detectBinarySignature(head, name);
+    return { kind: 'binary', detectedEncoding: sig?.formatName ?? 'Executable / Binary' };
+  }
+
+  // Archives (7z, RAR, BZIP2, XZ, ZSTD, CAB, GZIP, TAR)
+  if (hasBytes(head, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])) {
+    return { kind: 'zip', detectedEncoding: '7z Archive' };
+  }
+  if (hasBytes(head, [0x52, 0x61, 0x72, 0x21])) {
+    return { kind: 'zip', detectedEncoding: 'RAR Archive' };
+  }
+  if (hasBytes(head, [0x42, 0x5a, 0x68])) {
+    return {
+      kind: 'zip',
+      detectedEncoding:
+        baseName.endsWith('.tbz2') || baseName.endsWith('.tar.bz2')
+          ? 'TAR.BZ2 Archive'
+          : 'BZIP2 Archive',
+    };
+  }
+  if (hasBytes(head, [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00])) {
+    return {
+      kind: 'zip',
+      detectedEncoding:
+        baseName.endsWith('.txz') || baseName.endsWith('.tar.xz')
+          ? 'TAR.XZ Archive'
+          : 'XZ Archive',
+    };
+  }
+  if (hasBytes(head, [0x28, 0xb5, 0x2f, 0xfd])) {
+    return {
+      kind: 'zip',
+      detectedEncoding:
+        baseName.endsWith('.tzst') || baseName.endsWith('.tar.zst')
+          ? 'TAR.ZST Archive'
+          : 'Zstandard Archive',
+    };
+  }
+  if (asciiAt(head, 0, 4) === 'MSCF' && head.length >= 8 && head[4] === 0 && head[5] === 0 && head[6] === 0 && head[7] === 0) {
+    return { kind: 'zip', detectedEncoding: 'CAB Archive' };
+  }
   if (hasBytes(head, [0x1f, 0x8b])) {
     return { kind: 'zip', detectedEncoding: baseName.endsWith('.tgz') ? 'TAR.GZ Archive' : 'GZIP Archive' };
   }
@@ -826,12 +1001,28 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: 'image', detectedEncoding: 'Binary' };
   }
 
-  // Video & Audio magic bytes
+  // Unsupported RIFF containers (e.g. .avi) -> Hex Inspector
+  if (asciiAt(head, 0, 4) === 'RIFF' && asciiAt(head, 8, 4) !== 'WAVE' && asciiAt(head, 8, 4) !== 'WEBP') {
+    const sig = detectBinarySignature(head, name);
+    return { kind: 'binary', detectedEncoding: sig?.formatName ?? 'RIFF Binary' };
+  }
+
+  // Video & Audio magic bytes (HEIC/HEIF -> Binary Inspector)
   if (hasBytes(head, [0x1a, 0x45, 0xdf, 0xa3])) {
     return { kind: 'video', detectedEncoding: 'Binary' };
   }
   if (asciiAt(head, 4, 4) === 'ftyp') {
     const major = asciiAt(head, 8, 4).toUpperCase();
+    if (
+      ext === 'heic' ||
+      ext === 'heif' ||
+      major === 'HEIC' ||
+      major === 'HEIX' ||
+      major === 'MIF1' ||
+      major === 'MSF1'
+    ) {
+      return { kind: 'binary', detectedEncoding: 'HEIC / HEIF Image' };
+    }
     if (ext === 'm4a' || major === 'M4A ' || major === 'M4B ') {
       return { kind: 'audio', detectedEncoding: 'Binary' };
     }
@@ -862,15 +1053,19 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: 'font', detectedEncoding: ext ? ext.toUpperCase() : 'Font' };
   }
 
-  // OLE2 (.doc / .xls)
+  // OLE2 (.doc / .xls) or generic OLE2 compound binary (.ppt / .msi / etc.)
   if (hasBytes(head, [0xd0, 0xcf, 0x11, 0xe0])) {
     if (ext === 'xls') {
       return { kind: 'xlsx', detectedEncoding: 'Excel 97–2003 (.xls)' };
     }
-    return { kind: 'doc', detectedEncoding: 'Binary OLE2' };
+    if (ext === 'doc') {
+      return { kind: 'doc', detectedEncoding: 'Binary OLE2' };
+    }
+    const sig = detectBinarySignature(head, name);
+    return { kind: 'binary', detectedEncoding: sig?.formatName ?? 'OLE2 Compound Binary' };
   }
 
-  // ZIP / OOXML / ODF / EPUB / XMind / 3MF / Skill
+  // ZIP / OOXML / ODF / OFD / EPUB / XMind / 3MF / Skill / App packages
   if (
     hasBytes(head, [0x50, 0x4b, 0x03, 0x04]) ||
     hasBytes(head, [0x50, 0x4b, 0x05, 0x06])
@@ -881,16 +1076,26 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     }
     if (ext === 'pptx') return { kind: 'pptx', detectedEncoding: 'ZIP Container' };
     if (ext === 'epub') return { kind: 'epub', detectedEncoding: 'EPUB Book' };
+    if (ext === 'ofd') return { kind: 'ofd', detectedEncoding: 'OFD Document' };
     if (ext === 'xmind') return { kind: 'xmind', detectedEncoding: 'XMind Map' };
     if (ext === '3mf') return { kind: 'model3d', detectedEncoding: '3MF Mesh' };
     if (ext === 'usdz') return { kind: 'model3d', detectedEncoding: 'USDZ Package' };
     if (ext === 'skill') return { kind: 'zip', detectedEncoding: 'Skill Package' };
     if (ext === 'zip') return { kind: 'zip', detectedEncoding: 'ZIP Archive' };
+    if (BINARY_ZIP_EXTS.has(ext)) {
+      const sig = detectBinarySignature(head, name);
+      return { kind: 'binary', detectedEncoding: sig?.formatName ?? `ZIP Package (.${ext})` };
+    }
 
     const zipKind = sniffZipOfficeKind(head);
     return {
       kind: zipKind,
-      detectedEncoding: zipKind === 'zip' ? 'ZIP Archive' : 'ZIP Container',
+      detectedEncoding:
+        zipKind === 'ofd'
+          ? 'OFD Document'
+          : zipKind === 'zip'
+          ? 'ZIP Archive'
+          : 'ZIP Container',
     };
   }
 
@@ -909,17 +1114,26 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
 
   if (ext && EXT_MAP[ext]) {
     const mapped = EXT_MAP[ext];
+    if (mapped === 'binary') {
+      const sig = detectBinarySignature(head, name);
+      return {
+        kind: 'binary',
+        detectedEncoding: sig?.formatName ?? (ext ? `${ext.toUpperCase()} Binary` : 'Binary'),
+      };
+    }
     if (
       mapped === 'docx' ||
       mapped === 'doc' ||
       mapped === 'xlsx' ||
       mapped === 'pptx' ||
       mapped === 'pdf' ||
+      mapped === 'ofd' ||
       mapped === 'epub' ||
       mapped === 'xmind' ||
       mapped === 'sqlite' ||
       mapped === 'font' ||
       mapped === 'model3d' ||
+      mapped === 'uasset' ||
       mapped === 'psd' ||
       mapped === 'zip' ||
       mapped === 'audio' ||
@@ -933,6 +1147,8 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
             ? 'Parquet'
             : ext === 'skill'
             ? 'Skill Package'
+            : ext === 'ofd'
+            ? 'OFD Document'
             : ext === 'usdz'
             ? 'USDZ Package'
             : ext === 'usda' || ext === 'usd'
@@ -957,7 +1173,15 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: mapped, detectedEncoding: detectEncodingLabel(buffer) };
   }
 
-  // Unknown extension: inspect only first 64 KB sample
+  // Unknown extension: binary check before text sniff
+  if (isLikelyBinaryBytes(head)) {
+    const sig = detectBinarySignature(head, name);
+    return {
+      kind: 'binary',
+      detectedEncoding: sig?.formatName ?? 'Binary',
+    };
+  }
+
   const sampleBuf = buffer.byteLength > 65536 ? buffer.slice(0, 65536) : buffer;
   const { text, encoding } = decodeBuffer(sampleBuf, 'auto');
   return {
@@ -978,6 +1202,7 @@ export const FORMAT_META: Record<
   doc: { label: 'Word (.doc)', shortLabel: 'DOC', description: 'Legacy Word binary documents' },
   pptx: { label: 'PowerPoint (.pptx)', shortLabel: 'PPTX', description: 'PowerPoint presentations' },
   pdf: { label: 'PDF Document', shortLabel: 'PDF', description: 'Portable Document Format' },
+  ofd: { label: 'OFD Document (.ofd)', shortLabel: 'OFD', description: 'Open Fixed-layout Document (GB/T 33190)' },
   epub: { label: 'E-Book (.epub/.mobi/.azw3/.fb2)', shortLabel: 'BOOK', description: 'EPUB, MOBI, AZW3/KF8 and FictionBook e-books' },
   markdown: { label: 'Markdown', shortLabel: 'MD', description: 'Markdown documents with math' },
   notebook: { label: 'Jupyter Notebook (.ipynb)', shortLabel: 'IPYNB', description: 'Jupyter code, markdown and outputs' },
@@ -988,13 +1213,15 @@ export const FORMAT_META: Record<
   font: { label: 'Font Specimen', shortLabel: 'FONT', description: 'TTF, OTF, WOFF & WOFF2 font preview' },
   model3d: { label: '3D Model (.3mf/.stl/.obj/.glb/.fbx/.usdz/.dae/.3ds/.gcode/.blend)', shortLabel: '3D', description: 'Interactive Three.js 3D viewport' },
   uasset: { label: 'Unreal Asset (.uasset/.umap)', shortLabel: 'UE', description: 'Unreal Engine package inspector, thumbnails & dependencies' },
+  gpx: { label: 'GPX Route (.gpx)', shortLabel: 'GPX', description: 'GPS tracks, routes, waypoints & elevation profile' },
   psd: { label: 'Photoshop (.psd)', shortLabel: 'PSD', description: 'Photoshop composite preview & layer tree' },
   image: { label: 'Image / RAW / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, GIF, TIFF, Camera RAW and SVG' },
   audio: { label: 'Audio', shortLabel: 'AUD', description: 'MP3, WAV, OGG, M4A, FLAC and AAC' },
   video: { label: 'Video', shortLabel: 'VID', description: 'MP4, WebM, MKV, MOV and OGV' },
   record: { label: 'Email / Calendar / Contact / MHTML', shortLabel: 'MSG', description: 'EML, MHTML, ICS and VCF structured records' },
   code: { label: 'Code / Web / Text', shortLabel: 'CODE', description: 'HTML preview, source code, config and plain text' },
-  zip: { label: 'Archive (.zip/.skill/.tar.gz/.gz)', shortLabel: 'ARC', description: 'ZIP, Skill, TAR, TAR.GZ & GZIP explorer' },
+  zip: { label: 'Archive (.zip/.7z/.rar/.tar/.gz/.xz/.bz2/.zst)', shortLabel: 'ARC', description: 'ZIP, 7z, RAR, Skill, TAR, GZIP, BZIP2, XZ & ZSTD explorer' },
+  binary: { label: 'Binary / Hex Inspector', shortLabel: 'HEX', description: 'Read-only magic header, hex dump, strings & checksum inspector' },
 };
 
 export const VALID_FILE_KINDS: ReadonlySet<string> = new Set(Object.keys(FORMAT_META));
@@ -1007,6 +1234,8 @@ export const SWITCHABLE_TEXT_KINDS: FileKind[] = [
   'notebook',
   'subtitle',
   'har',
+  'gpx',
   'record',
   'code',
+  'binary',
 ];

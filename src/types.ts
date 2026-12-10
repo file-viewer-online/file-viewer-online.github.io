@@ -23,7 +23,10 @@ export type FileKind =
   | 'video'
   | 'record'
   | 'code'
-  | 'zip';
+  | 'zip'
+  | 'binary'
+  | 'gpx'
+  | 'ofd';
 
 export type EncodingChoice =
   | 'auto'

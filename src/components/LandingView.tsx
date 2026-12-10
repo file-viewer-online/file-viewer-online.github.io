@@ -43,9 +43,9 @@ export function LandingView({
           </div>
           <p className="dv-dropzone-heading">Drop your file here</p>
           <p className="dv-dropzone-sub">
-            CSV, XLS/XLSX, Parquet, PDF, DOCX, PPTX, EPUB/MOBI/AZW3, XMind, PSD, RAW, 3D, Notebooks, Media &amp; Archives
+            CSV, XLS/XLSX, Parquet, PDF, OFD, DOCX, PPTX, EPUB/MOBI/AZW3, GPX, XMind, PSD, RAW, 3D, Media, Archives &amp; Hex
             <br />
-            Parsed locally — executables and unsupported binaries are safely filtered out.
+            Parsed strictly in-browser — binaries open read-only in Hex Inspector and are never executed.
           </p>
           <span className="dv-btn dv-btn--primary dv-browse-btn">Browse files</span>
         </div>
@@ -93,33 +93,37 @@ export function LandingView({
             extra samples, and remote URLs.
           </li>
           <li>
-            <strong>Safe &amp; local with adaptive guards.</strong> Files are checked by header
-            signature before decoding to block executables and adapt soft/hard size limits to your
-            device memory, streaming PDFs, images, RAW, PSD, media, and 3D models directly from{' '}
-            <code>Blob</code> storage.
+            <strong>Safe &amp; local with adaptive guards.</strong> Files are checked by 64 KB
+            header signature before decoding, adapting soft/hard size limits to your device memory.
+            PDFs, images, RAW, PSD, media, 3D models, and binary Hex dumps stream directly from{' '}
+            <code>Blob</code> storage; executables and unknown binaries are inspected purely
+            read-only and never executed.
           </li>
           <li>
             <strong>Inspect, search, and export.</strong> Virtualized tables, SQLite tables, HAR
-            waterfalls, mind maps, notebooks, and trees stay fast on large files with clean exports.
+            waterfalls, GPX elevation profiles, OFD fixed documents, mind maps, and hex dumps stay
+            fast with clean exports.
           </li>
         </ol>
 
         <h2>Supported formats</h2>
         <ul>
           <li>
-            <strong>Spreadsheets, Databases &amp; Data (.csv, .tsv, .xls, .xlsx, .xlsm, .ods, .parquet, .sqlite, .db).</strong>{' '}
-            Multi-sheet workbooks, sheet banners, evaluated formulas, hyperlinks, inline cell editing,
-            columnar Parquet tables, and interactive SQLite table &amp; query inspection.
+            <strong>Spreadsheets, Databases &amp; Data (.csv, .tsv, .xls, .xlsx, .xlsm, .ods, .parquet, .sqlite, .db, .gpx).</strong>{' '}
+            Multi-sheet workbooks, evaluated formulas, hyperlinks, inline cell editing, columnar
+            Parquet tables, interactive SQLite queries, and GPX GPS tracks with synced elevation
+            profiles and GeoJSON/CSV exports.
           </li>
           <li>
-            <strong>Docs, Ebooks, Mind Maps &amp; Notebooks (.pdf, .docx, .odt, .rtf, .doc, .pptx, .epub, .mobi, .azw3, .fb2, .xmind, .ipynb).</strong>{' '}
-            Inline PDF viewer with outline &amp; thumbnails, Reader &amp; Original Word layouts, slide decks,
-            continuous-scroll EPUB/MOBI/AZW3/FB2 reader, collapsible XMind trees, and Jupyter notebooks.
+            <strong>Docs, Fixed-Layout, Ebooks, Mind Maps &amp; Notebooks (.pdf, .ofd, .docx, .odt, .rtf, .doc, .pptx, .epub, .mobi, .azw3, .fb2, .xmind, .ipynb).</strong>{' '}
+            Inline PDF viewer with outline &amp; thumbnails, China GB/T 33190 OFD reader with canvas
+            rendering, search, metadata &amp; electronic seals, Reader &amp; Original Word layouts,
+            slide decks, continuous-scroll ebooks, collapsible XMind trees, and Jupyter notebooks.
           </li>
           <li>
-            <strong>Design, Camera RAW, 3D Models &amp; Fonts (.psd, .raw, .dng, .cr2, .cr3, .nef, .arw, .tif, .3mf, .stl, .obj, .glb, .fbx, .usdz, .dae, .3ds, .gcode, .blend, .ttf, .otf, .woff2).</strong>{' '}
+            <strong>Design, Camera RAW, 3D Models &amp; Fonts (.psd, .raw, .dng, .cr2, .cr3, .nef, .arw, .tif, .3mf, .stl, .obj, .glb, .fbx, .usdz, .dae, .3ds, .gcode, .blend, .uasset, .ttf, .otf, .woff2).</strong>{' '}
             PSD composite &amp; layer breakdown, embedded RAW/TIFF previews, interactive WebGL 3D orbit
-            viewer, and live font waterfall specimens.
+            viewer, Unreal asset inspector, and live font waterfall specimens.
           </li>
           <li>
             <strong>Images, Audio, Video &amp; Subtitles (.png, .jpg, .webp, .svg, .mp3, .mp4, .mkv, .webm, .srt, .vtt).</strong>{' '}
@@ -127,9 +131,10 @@ export function LandingView({
             subtitle cue lists.
           </li>
           <li>
-            <strong>JSON, LOG, Markdown, Records, Web &amp; Archives (.json, .log, .md, .eml, .ics, .vcf, .mhtml, .html, .har, .zip, .skill, .tar, .tar.gz, .gz, 40+ code languages).</strong>{' '}
-            Virtualized trees, HTTP HAR waterfalls, sandboxed HTML/MHTML previews, syntax
-            highlighting, and safe archive browsing.
+            <strong>Archives, Hex/Binary, JSON, Markdown &amp; Code (.zip, .skill, .7z, .rar, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst, .gz, .bz2, .xz, .zst, .cab, .bin, .exe, .elf, .wasm, .json, .log, .md, .eml, .ics, .vcf, .mhtml, .html, .har, 40+ code languages).</strong>{' '}
+            Encrypted archive unlock, read-only Hex + ASCII dump with Magic Bytes identification,
+            Data Inspector, Strings &amp; Entropy/SHA-256 overview, HTTP HAR waterfalls, syntax
+            highlighting, and sandboxed HTML previews.
           </li>
         </ul>
 
@@ -137,19 +142,20 @@ export function LandingView({
 
         <h3>Is my file uploaded anywhere?</h3>
         <p>
-          No. Every parser and WebAssembly engine (including SQLite) runs strictly in memory inside
-          your browser tab. Files are never uploaded or saved to disk — refreshing or closing the
-          browser tab clears everything immediately.
+          No. Every parser and WebAssembly engine (including SQLite and libarchive) runs strictly in
+          memory inside your browser tab. Files are never uploaded or saved to disk — refreshing or
+          closing the browser tab clears everything immediately.
         </p>
 
-        <h3>Which files are filtered out?</h3>
+        <h3>Which files are filtered out or opened in Hex Inspector?</h3>
         <p>
-          Executables, installers, and unsupported binary packages (such as <code>.exe</code>,{' '}
-          <code>.msi</code>, <code>.dmg</code>, <code>.apk</code>, <code>.rar</code>,{' '}
-          <code>.7z</code>, and compiled binary objects) are blocked by magic-byte header checks before
-          reading. Size limits scale dynamically with your device memory: heavy payloads trigger an
-          explicit confirmation prompt before parsing, while hard caps prevent tab out-of-memory
-          crashes.
+          Only macOS folder metadata (<code>.DS_Store</code>) and payloads exceeding hard browser
+          memory caps are skipped. Executables and unknown binary files (such as <code>.exe</code>,{' '}
+          <code>.dll</code>, <code>.elf</code>, <code>.wasm</code>, <code>.msi</code>,{' '}
+          <code>.dmg</code>, and <code>.bin</code>) open safely in the read-only Hex / Binary
+          Inspector without ever being executed, and misnamed files trigger a one-click{' '}
+          <strong>Open as detected format</strong> banner. Heavy payloads show a confirmation
+          prompt before parsing.
         </p>
 
         <h3>Does it work offline?</h3>

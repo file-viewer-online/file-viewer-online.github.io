@@ -177,7 +177,8 @@
 }
 
 .dv-badge--csv,
-.dv-badge--xlsx {
+.dv-badge--xlsx,
+.dv-badge--gpx {
   background: var(--fmt-csv-bg);
   color: var(--fmt-csv-fg);
 }
@@ -188,7 +189,8 @@
 }
 
 .dv-badge--log,
-.dv-badge--code {
+.dv-badge--code,
+.dv-badge--binary {
   background: var(--fmt-log-bg);
   color: var(--fmt-log-fg);
 }
@@ -205,7 +207,8 @@
   color: var(--fmt-md-fg);
 }
 
-.dv-badge--pdf {
+.dv-badge--pdf,
+.dv-badge--ofd {
   background: var(--fmt-pdf-bg);
   color: var(--fmt-pdf-fg);
 }

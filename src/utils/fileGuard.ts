@@ -16,6 +16,7 @@ export interface DynamicLimits {
   modelSqlite: LimitBand;
   archive: LimitBand;
   textDoc: LimitBand;
+  binary: LimitBand;
 }
 
 export type FileValidationResult =
@@ -78,10 +79,32 @@ export function getDynamicLimits(): DynamicLimits {
       soft: Math.min(100 * MB, Math.round(50 * clampScale) * MB),
       hard: 250 * MB,
     },
+    binary: {
+      soft: Math.min(250 * MB, Math.round(120 * clampScale) * MB),
+      hard: 500 * MB,
+    },
   };
 }
 
-const BLOCKED_EXEC_EXTS = new Set([
+const ARCHIVE_EXTS = new Set([
+  'zip',
+  'skill',
+  'tar',
+  'tgz',
+  'gz',
+  '7z',
+  'rar',
+  'bz2',
+  'tbz2',
+  'xz',
+  'txz',
+  'zst',
+  'tzst',
+  'cab',
+]);
+
+const BINARY_EXTS = new Set([
+  'bin',
   'exe',
   'msi',
   'msp',
@@ -97,10 +120,10 @@ const BLOCKED_EXEC_EXTS = new Set([
   'a',
   'o',
   'lib',
-  'bin',
   'elf',
   'wasm',
   'class',
+  'dex',
   'pyc',
   'pyo',
   'dmg',
@@ -129,33 +152,11 @@ const BLOCKED_EXEC_EXTS = new Set([
   'whl',
   'egg',
   'nupkg',
-]);
-
-const BLOCKED_ARCHIVE_EXTS = new Set([
-  'rar',
-  '7z',
-  'bz2',
-  'tbz2',
-  'xz',
-  'txz',
-  'zst',
-  'lz4',
-  'lz',
-  'lzma',
-  'cab',
-  'arj',
-  'lzh',
-]);
-
-const BLOCKED_LEGACY_OFFICE_EXTS = new Set([
   'xlsb',
   'ppt',
   'pages',
   'numbers',
   'key',
-]);
-
-const BLOCKED_PROPRIETARY_EXTS = new Set([
   'mdb',
   'accdb',
   'ai',
@@ -176,10 +177,7 @@ const BLOCKED_PROPRIETARY_EXTS = new Set([
   'nes',
   'gba',
   'nds',
-  'ds_store',
 ]);
-
-const ARCHIVE_EXTS = new Set(['zip', 'skill', 'tar', 'tgz', 'gz']);
 
 const MEDIA_EXTS = new Set([
   'mp3',
@@ -312,15 +310,15 @@ const ZERO_COPY_EXTS = new Set([
   'umap',
   'csv',
   'tsv',
+  ...BINARY_EXTS,
 ]);
 
-const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
-
-const ALLOWED_ZIP_CONTAINER_EXTS = new Set([
+export const ALLOWED_ZIP_CONTAINER_EXTS = new Set([
   'zip',
   'skill',
   'xmind',
   'epub',
+  'ofd',
   '3mf',
   'usdz',
   'docx',
@@ -351,7 +349,13 @@ function getLimitBandForName(name: string): { band: LimitBand; category: string 
   const limits = getDynamicLimits();
   const { base, ext } = getBaseAndExt(name);
 
-  if (base.endsWith('.tar.gz') || ARCHIVE_EXTS.has(ext)) {
+  if (
+    base.endsWith('.tar.gz') ||
+    base.endsWith('.tar.bz2') ||
+    base.endsWith('.tar.xz') ||
+    base.endsWith('.tar.zst') ||
+    ARCHIVE_EXTS.has(ext)
+  ) {
     return { band: limits.archive, category: 'archives' };
   }
   if (MEDIA_EXTS.has(ext)) {
@@ -363,178 +367,17 @@ function getLimitBandForName(name: string): { band: LimitBand; category: string 
   if (MODEL_SQLITE_EXTS.has(ext)) {
     return { band: limits.modelSqlite, category: '3D model / SQLite files' };
   }
+  if (BINARY_EXTS.has(ext)) {
+    return { band: limits.binary, category: 'binary files' };
+  }
   return { band: limits.textDoc, category: 'text/spreadsheet/document files' };
-}
-
-function matchBytesAt(bytes: Uint8Array, offset: number, sig: number[]): boolean {
-  if (bytes.length < offset + sig.length) return false;
-  for (let i = 0; i < sig.length; i += 1) {
-    if (bytes[offset + i] !== sig[i]) return false;
-  }
-  return true;
-}
-
-function asciiAt(bytes: Uint8Array, offset: number, len: number): string {
-  if (bytes.length < offset + len) return '';
-  let out = '';
-  for (let i = 0; i < len; i += 1) {
-    out += String.fromCharCode(bytes[offset + i]);
-  }
-  return out;
-}
-
-function hasPdfHeader(bytes: Uint8Array): boolean {
-  const limit = Math.min(bytes.length, 1024);
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, limit));
-  return head.includes('%PDF-');
-}
-
-function hasSupportedBinaryMagic(bytes: Uint8Array, ext: string): boolean {
-  if (hasPdfHeader(bytes)) return true;
-
-  // PSD (8BPS)
-  if (asciiAt(bytes, 0, 4) === '8BPS') return true;
-
-  // TIFF & Camera RAW containers (CR2, DNG, NEF, ARW, ORF, RW2, RAF)
-  if (
-    matchBytesAt(bytes, 0, [0x49, 0x49, 0x2a, 0x00]) ||
-    matchBytesAt(bytes, 0, [0x4d, 0x4d, 0x00, 0x2a]) ||
-    matchBytesAt(bytes, 0, [0x49, 0x49, 0x52, 0x4f]) ||
-    matchBytesAt(bytes, 0, [0x49, 0x49, 0x55, 0x00]) ||
-    asciiAt(bytes, 0, 15) === 'FUJIFILMCCD-RAW'
-  ) {
-    return true;
-  }
-
-  // Images
-  if (matchBytesAt(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return true; // PNG
-  if (matchBytesAt(bytes, 0, [0xff, 0xd8, 0xff])) return true; // JPEG
-  if (matchBytesAt(bytes, 0, [0x47, 0x49, 0x46, 0x38])) return true; // GIF
-  if (matchBytesAt(bytes, 0, [0x00, 0x00, 0x01, 0x00])) return true; // ICO
-  if (matchBytesAt(bytes, 0, [0x42, 0x4d]) && ext === 'bmp') return true; // BMP
-
-  // RIFF (WebP / WAVE)
-  if (asciiAt(bytes, 0, 4) === 'RIFF') {
-    const fourcc = asciiAt(bytes, 8, 4);
-    if (fourcc === 'WEBP' || fourcc === 'WAVE') return true;
-  }
-
-  // ISO BMFF (MP4 / MOV / M4A / M4V / AVIF)
-  if (asciiAt(bytes, 4, 4) === 'ftyp') return true;
-
-  // WebM / Matroska
-  if (matchBytesAt(bytes, 0, [0x1a, 0x45, 0xdf, 0xa3])) return true;
-
-  // Audio
-  if (asciiAt(bytes, 0, 3) === 'ID3') return true;
-  if (
-    bytes.length >= 2 &&
-    bytes[0] === 0xff &&
-    (bytes[1] & 0xe0) === 0xe0 &&
-    (ext === 'mp3' || ext === 'aac')
-  ) {
-    return true;
-  }
-  if (asciiAt(bytes, 0, 4) === 'OggS') return true;
-  if (asciiAt(bytes, 0, 4) === 'fLaC') return true;
-
-  // Parquet, SQLite
-  if (asciiAt(bytes, 0, 4) === 'PAR1') return true;
-  if (asciiAt(bytes, 0, 15) === 'SQLite format 3') return true;
-
-  // Supported Archives: GZIP, TAR
-  if (matchBytesAt(bytes, 0, [0x1f, 0x8b])) return true;
-  if (asciiAt(bytes, 257, 5) === 'ustar') return true;
-
-  // Fonts: TTF, OTF, WOFF, WOFF2
-  if (
-    FONT_EXTS.has(ext) ||
-    matchBytesAt(bytes, 0, [0x00, 0x01, 0x00, 0x00]) ||
-    asciiAt(bytes, 0, 4) === 'OTTO' ||
-    asciiAt(bytes, 0, 4) === 'wOFF' ||
-    asciiAt(bytes, 0, 4) === 'wOF2'
-  ) {
-    if (
-      ext === '' ||
-      FONT_EXTS.has(ext)
-    ) {
-      return true;
-    }
-  }
-
-  // Kindle / Mobipocket PalmDB e-books (.mobi, .azw, .azw3, .kf8, .prc)
-  const pdbType = asciiAt(bytes, 60, 8);
-  if (pdbType === 'BOOKMOBI' || pdbType === 'TEXtREAd') return true;
-  if (ext === 'mobi' || ext === 'azw' || ext === 'azw3' || ext === 'kf8' || ext === 'prc') {
-    return true;
-  }
-
-  // 3D binary formats: glTF (.glb), binary FBX, USD Crate (.usdc/.usd), 3DS, Blender (.blend), PLY, binary STL
-  if (asciiAt(bytes, 0, 4) === 'glTF') return true;
-  if (asciiAt(bytes, 0, 18) === 'Kaydara FBX Binary') return true;
-  if (asciiAt(bytes, 0, 8) === 'PXR-USDC') return true;
-  if (asciiAt(bytes, 0, 7) === 'BLENDER') return true;
-  if ((ext === 'blend' || ext === 'blend1' || ext === 'blend2') && matchBytesAt(bytes, 0, [0x28, 0xb5, 0x2f, 0xfd])) {
-    return true;
-  }
-  if (ext === '3ds' && matchBytesAt(bytes, 0, [0x4d, 0x4d])) return true;
-  if (
-    matchBytesAt(bytes, 0, [0xc1, 0x83, 0x2a, 0x9e]) ||
-    matchBytesAt(bytes, 0, [0x9e, 0x2a, 0x83, 0xc1]) ||
-    ext === 'uasset' ||
-    ext === 'umap'
-  ) {
-    return true;
-  }
-  if (ext === 'stl' || ext === 'ply' || ext === 'fbx' || ext === 'usdc' || ext === 'usd' || ext === '3ds') return true;
-
-  return false;
 }
 
 export function validateFilePreRead(name: string, size: number): FileValidationResult {
   const { base, ext } = getBaseAndExt(name);
 
-  if (
-    base.endsWith('.tar.bz2') ||
-    base.endsWith('.tar.xz') ||
-    base.endsWith('.tar.zst')
-  ) {
-    return {
-      status: 'block',
-      reason: 'Unsupported .tar compression — supported archives are .zip, .skill, .tar, .tar.gz, and .gz.',
-    };
-  }
-
   if (base === '.ds_store' || ext === 'ds_store') {
     return { status: 'block', reason: 'System metadata files are not supported.' };
-  }
-
-  if (ext && BLOCKED_EXEC_EXTS.has(ext)) {
-    return {
-      status: 'block',
-      reason: `Executables, installers, and compiled packages (.${ext}) are not supported.`,
-    };
-  }
-
-  if (ext && BLOCKED_ARCHIVE_EXTS.has(ext)) {
-    return {
-      status: 'block',
-      reason: `Unsupported archive format (.${ext}) — supported archives are .zip, .skill, .tar, .tar.gz, and .gz.`,
-    };
-  }
-
-  if (ext && BLOCKED_LEGACY_OFFICE_EXTS.has(ext)) {
-    return {
-      status: 'block',
-      reason: `Legacy .${ext} files are not supported — convert to .xlsx, .pptx, or .ods to view.`,
-    };
-  }
-
-  if (ext && BLOCKED_PROPRIETARY_EXTS.has(ext)) {
-    return {
-      status: 'block',
-      reason: `Proprietary binary files (.${ext}) are not supported.`,
-    };
   }
 
   const { band, category } = getLimitBandForName(name);
@@ -555,159 +398,11 @@ export function validateFilePreRead(name: string, size: number): FileValidationR
   return { status: 'ok' };
 }
 
-export function validateFileHeader(name: string, headBytes: Uint8Array): FileValidationResult {
-  const { ext } = getBaseAndExt(name);
-  if (headBytes.length === 0) return { status: 'ok' };
-
-  // Executables & object binaries
-  if (matchBytesAt(headBytes, 0, [0x7f, 0x45, 0x4c, 0x46])) {
-    return { status: 'block', reason: 'ELF executables and object files are not supported.' };
-  }
-  if (
-    matchBytesAt(headBytes, 0, [0xfe, 0xed, 0xfa, 0xce]) ||
-    matchBytesAt(headBytes, 0, [0xfe, 0xed, 0xfa, 0xcf]) ||
-    matchBytesAt(headBytes, 0, [0xce, 0xfa, 0xed, 0xfe]) ||
-    matchBytesAt(headBytes, 0, [0xcf, 0xfa, 0xed, 0xfe]) ||
-    matchBytesAt(headBytes, 0, [0xca, 0xfe, 0xba, 0xbe])
-  ) {
-    return { status: 'block', reason: 'macOS binaries and Java class files are not supported.' };
-  }
-  if (matchBytesAt(headBytes, 0, [0x00, 0x61, 0x73, 0x6d])) {
-    return { status: 'block', reason: 'WebAssembly (.wasm) binaries are not supported.' };
-  }
-  if (matchBytesAt(headBytes, 0, [0x4d, 0x5a])) {
-    const pdbType = asciiAt(headBytes, 60, 8);
-    if (pdbType !== 'BOOKMOBI' && pdbType !== 'TEXtREAd') {
-      const checkLen = Math.min(headBytes.length, 4096);
-      for (let i = 0; i < checkLen; i += 1) {
-        if (headBytes[i] === 0x00) {
-          return { status: 'block', reason: 'Windows executables (.exe/.dll) are not supported.' };
-        }
-      }
-    }
-  }
-
-  // Disguised compressed archives we cannot decode natively
-  if (matchBytesAt(headBytes, 0, [0x52, 0x61, 0x72, 0x21])) {
-    return { status: 'block', reason: 'RAR archives are not supported.' };
-  }
-  if (matchBytesAt(headBytes, 0, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])) {
-    return { status: 'block', reason: '7z archives are not supported.' };
-  }
-  if (matchBytesAt(headBytes, 0, [0x42, 0x5a, 0x68])) {
-    return { status: 'block', reason: 'BZIP2 archives are not supported.' };
-  }
-  if (matchBytesAt(headBytes, 0, [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00])) {
-    return { status: 'block', reason: 'XZ archives are not supported.' };
-  }
-  if (matchBytesAt(headBytes, 0, [0x28, 0xb5, 0x2f, 0xfd])) {
-    if (ext === 'blend' || ext === 'blend1' || ext === 'blend2') return { status: 'ok' };
-    return { status: 'block', reason: 'ZSTD archives are not supported.' };
-  }
-
-  // Legacy OLE2 container: allow .doc and .xls
-  if (matchBytesAt(headBytes, 0, [0xd0, 0xcf, 0x11, 0xe0])) {
-    if (ext === 'doc' || ext === 'xls') return { status: 'ok' };
-    return { status: 'block', reason: 'Unsupported legacy OLE2 binary container.' };
-  }
-
-  // Distinguish Wavefront text 3D .obj vs compiled COFF binary .obj
-  if (ext === 'obj') {
-    const scanLen = Math.min(headBytes.length, 4096);
-    for (let i = 0; i < scanLen; i += 1) {
-      if (headBytes[i] === 0x00) {
-        return {
-          status: 'block',
-          reason: 'Compiled binary .obj files are not supported — only Wavefront 3D .obj text meshes.',
-        };
-      }
-    }
-    return { status: 'ok' };
-  }
-
-  // ZIP & OOXML/ODF/EPUB/XMind/3MF/Skill containers
-  if (
-    matchBytesAt(headBytes, 0, [0x50, 0x4b, 0x03, 0x04]) ||
-    matchBytesAt(headBytes, 0, [0x50, 0x4b, 0x05, 0x06]) ||
-    matchBytesAt(headBytes, 0, [0x50, 0x4b, 0x07, 0x08])
-  ) {
-    if (!ext || ALLOWED_ZIP_CONTAINER_EXTS.has(ext)) {
-      return { status: 'ok' };
-    }
-    const ascii = new TextDecoder('latin1').decode(
-      headBytes.subarray(0, Math.min(headBytes.length, 65536))
-    );
-    if (
-      ascii.includes('word/') ||
-      ascii.includes('xl/') ||
-      ascii.includes('ppt/') ||
-      ascii.includes('opendocument.') ||
-      ascii.includes('3dmodel.model') ||
-      ascii.includes('content.json') ||
-      ascii.includes('META-INF/container.xml')
-    ) {
-      return { status: 'ok' };
-    }
-    return {
-      status: 'block',
-      reason: `Packaged binary archives (.${ext}) are not supported — rename or extract as .zip.`,
-    };
-  }
-
-  // Unsupported RIFF containers (e.g. .avi)
-  if (asciiAt(headBytes, 0, 4) === 'RIFF') {
-    const fourcc = asciiAt(headBytes, 8, 4);
-    if (fourcc !== 'WEBP' && fourcc !== 'WAVE') {
-      return {
-        status: 'block',
-        reason: 'Unsupported RIFF media container — supported RIFF formats are WebP and WAV.',
-      };
-    }
-  }
-
-  // Known viewable binary formats
-  if (hasSupportedBinaryMagic(headBytes, ext)) {
-    return { status: 'ok' };
-  }
-
-  // UTF-16 BOM text files legitimately contain NUL bytes
-  if (
-    matchBytesAt(headBytes, 0, [0xff, 0xfe]) ||
-    matchBytesAt(headBytes, 0, [0xfe, 0xff])
-  ) {
-    return { status: 'ok' };
-  }
-
-  // Media & raster extensions that may lack standard magic headers at byte 0
-  if (MEDIA_EXTS.has(ext) || PDF_RASTER_EXTS.has(ext)) {
-    return { status: 'ok' };
-  }
-
-  // Text safety check: reject arbitrary binary blobs
-  const scanLimit = Math.min(headBytes.length, 8192);
-  let controlCount = 0;
-  for (let i = 0; i < scanLimit; i += 1) {
-    const b = headBytes[i];
-    if (b === 0x00) {
-      return { status: 'block', reason: 'Binary files are not supported.' };
-    }
-    if ((b >= 1 && b <= 8) || (b >= 14 && b <= 31) || b === 127) {
-      controlCount += 1;
-    }
-  }
-
-  if (scanLimit >= 16 && controlCount / scanLimit > 0.12) {
-    return { status: 'block', reason: 'Binary files are not supported.' };
-  }
-
+export function validateFileHeader(_name: string, _headBytes: Uint8Array): FileValidationResult {
+  // All file payloads are read-only; unrecognized binaries route safely to the Hex Inspector.
   return { status: 'ok' };
 }
 
 export function validateFileBuffer(name: string, buffer: ArrayBuffer): FileValidationResult {
-  const pre = validateFilePreRead(name, buffer.byteLength);
-  if (pre.status === 'block') return pre;
-  const head = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 65536));
-  const hdr = validateFileHeader(name, head);
-  if (hdr.status !== 'ok') return hdr;
-  return pre;
+  return validateFilePreRead(name, buffer.byteLength);
 }
