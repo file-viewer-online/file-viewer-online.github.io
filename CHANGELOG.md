@@ -3,17 +3,31 @@
 All notable refinements, format improvements, and fixes to **File Viewer Online** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.3.0] — 2026-12-09
+
+Universal binary/Hex inspection, extended archives (7z/RAR/BZ2/XZ/Zstd/CAB), GPX route & elevation viewer, OFD fixed-layout documents, Unreal Engine `.uasset` inspector, lossless 64-bit JSON numbers, ephemeral zero-storage sessions, and smoother video playback.
 
 ### Added
+- **Read-Only Binary / Hex Inspector (`BinaryViewer`)**:
+  - Replaced hard blocking of `.bin`, `.exe`, `.dll`, `.elf`, `.wasm`, `.msi`, `.dmg`, and unknown binaries with safe, zero-copy `Blob`-paged Hex + ASCII inspection (`8`/`16`/`32` bytes per row), `0x` offset jump, and ASCII/Hex byte search.
+  - Added 50+ magic-byte header signatures (`detectBinarySignature`), LE/BE Data Inspector (`u8`–`u64`, `i8`–`i64`, `f32`/`f64`), printable ASCII `Strings` extractor, Shannon entropy + byte distribution histogram + CRC32/SHA-256 `Overview`, and one-click misnamed format switching.
+- **Extended Archive Formats (`.7z`, `.rar`, `.tar.bz2`/`.tbz2`/`.bz2`, `.tar.xz`/`.txz`/`.xz`, `.tar.zst`/`.tzst`/`.zst`, `.cab`)**:
+  - Integrated lazy-loaded `libarchive.js` WASM Web Worker (no `SharedArrayBuffer` / COOP-COEP required, offline-cached in `sw.js` `v14`) plus bundled `fzstd` fast path for Zstandard archives.
+  - Added inline encrypted-archive password unlock and updated category filtering in `ZipViewer`, while preserving `.blend` Zstd scene routing to `Model3DViewer`.
+- **GPX GPS Track & Elevation Viewer (`.gpx`)**:
+  - Pure client-side GPX 1.0/1.1 XML parser (`gpxParser.ts`) and interactive `GpxViewer` with Web Mercator Canvas route map (optional OSM tiles with silent offline grid fallback, elevation/speed color gradients), synced SVG elevation profile scrubbing, track/waypoint sidebar, and GeoJSON/CSV/GPX exports.
+- **OFD Fixed-Layout Document Reader (`.ofd`, GB/T 33190)**:
+  - Pure client-side OFD parser (`ofdParser.ts`) and high-DPI Canvas `OfdViewer` supporting `OFD.xml`, `DocInfo`/`CustomDatas`, `TemplatePage` layers, embedded fonts, `TextObject` (including `g N v` `DeltaX`/`DeltaY`), `PathObject` (including elliptical arcs `A`), `ImageObject` with `CTM` + `Boundary` clipping, outlines, annotations, electronic seals (`Signs`), full-text search, copy, and PNG export.
 - **Unreal Engine Asset Inspector (`.uasset`, `.umap`)**:
   - Pure client-side binary package parser (`uassetParser.ts`) and lazy-loaded `UAssetViewer` supporting Unreal Engine 4 (4.0–4.27) and Unreal Engine 5 (5.0–5.7+) packages (including heuristic layout inference and honest notices for unversioned cooked packages whose payloads live in companion `.uexp`/`.ubulk` files).
   - Displays package summary (Engine version, UE4/UE5 format versions, Editor vs Cooked mode, GUID/IoHash, flags), embedded `FObjectThumbnail` preview gallery (PNG/JPEG/WebP and raw BGRA8 with one-click Save), searchable & virtualized `Exports`, `Imports` dependency table, `NameMap` (`FName`) table, `AssetRegistry` metadata tags, Soft Package References, and one-click JSON summary export.
 
 ### Changed
 - **Zero-Storage Ephemeral Sessions**: Removed IndexedDB file caching (`fvo-db`) and automatically purge legacy stored session data on startup, ensuring opened files remain strictly in browser tab memory and clear immediately when refreshing or closing Chrome (FAQ and README copy updated to match).
+- **Offline Service Worker (`sw.js` v14)**: Bumped cache version to `v14` and added cache-first offline support for local `/libarchive/` WASM decoder assets.
 
 ### Fixed
+- **Lossless 64-Bit JSON Integer Precision & Clearer CSV Export**: Preserved exact large integer and decimal tokens (such as 64-bit Snowflake IDs `> 2^53 - 1`) across `JsonViewer`, `codeFormatCore`, `CsvViewer`, `HarViewer`, `ZipViewer`, `SqliteViewer`, and `LogViewer` via `losslessJson.ts`; kept the `JsonViewer` Raw tab showing unmodified text with `Download original JSON`; clarified the `CsvViewer` Export menu into explicit `Filtered (x / y rows)` vs `All rows (y)` sections.
 - **Video Decoding, Streaming & Playback Smoothness**:
   - Added direct HTTP Byte-Range URL streaming (`streamUrl`) for remote videos opened via `?url=` or Command Palette (sniffing only the first 64 KB header before aborting the probe fetch), and extended zero-copy `File` object URL streaming to `.mkv`/`.3gp`/`.3g2` and sniffed binary media without `.slice()` re-wrapping.
   - Updated `<video>` stage styling to unlock hardware video overlay promotion (`border-radius: 0`, `box-shadow: none`, GPU layer hint, `contain: layout paint style`), added deterministic hardware video decoder teardown on tab switch/unmount (`pause()`, `removeAttribute('src')`, `load()`), `fastSeek` scrubbing, playback position resume, and zero-overhead dropped-frame diagnostics.
