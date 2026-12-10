@@ -154,10 +154,11 @@
 }
 
 .dv-ws-root-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 4px 10px;
+  padding: 4px 6px 4px 10px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-primary);
@@ -177,6 +178,26 @@
   font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);
+}
+
+.dv-ws-root-menu-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.dv-ws-root-menu-btn:hover,
+.dv-ws-root-menu-btn:focus-visible,
+.dv-ws-root-menu-btn.is-open {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .dv-ws-tree-scroll {
@@ -265,36 +286,10 @@
   color: var(--text-muted);
 }
 
-/* Typora-style footer */
-.dv-ws-footer {
-  height: 36px;
-  min-height: 36px;
-  border-top: 1px solid var(--border-hairline);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 6px;
-  background: var(--bg-chrome);
-  position: relative;
-  flex-shrink: 0;
-}
-
-.dv-ws-footer-name {
-  flex: 1;
-  min-width: 0;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 0 4px;
-}
-
+/* Folder options dropdown anchored under root row */
 .dv-ws-menu {
   position: absolute;
-  bottom: 40px;
+  top: calc(100% + 2px);
   right: 6px;
   min-width: 186px;
   background: var(--bg-surface);

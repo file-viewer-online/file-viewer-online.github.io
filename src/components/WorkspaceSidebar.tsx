@@ -14,12 +14,10 @@ import {
   Film,
   Folder,
   FolderOpen,
-  FolderPlus,
   Image as ImageIcon,
   MapPin,
   MoreVertical,
   Music,
-  PanelLeftClose,
   Search,
   Box,
   X,
@@ -328,10 +326,70 @@ export function WorkspaceSidebar({
             </div>
           </div>
 
-          <div className="dv-ws-root-row" title={folder.rootName}>
+          <div className="dv-ws-root-row" ref={menuRef} title={folder.rootName}>
             <FolderOpen size={14} className="dv-ws-icon" aria-hidden="true" />
             <span className="dv-ws-root-name">{folder.rootName}</span>
             <span className="dv-ws-root-count">{formatNumber(folder.entries.length)}</span>
+            <button
+              type="button"
+              className={`dv-ws-root-menu-btn ${menuOpen ? 'is-open' : ''}`}
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Folder options"
+              aria-expanded={menuOpen}
+              title="Folder options"
+            >
+              <MoreVertical size={13} />
+            </button>
+
+            {menuOpen && (
+              <div className="dv-ws-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dv-ws-menu-item"
+                  onClick={() => {
+                    setExpandedDirs(collectAllDirPaths(treeRoot));
+                    setMenuOpen(false);
+                  }}
+                >
+                  Expand all folders
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dv-ws-menu-item"
+                  onClick={() => {
+                    setExpandedDirs(new Set());
+                    setMenuOpen(false);
+                  }}
+                >
+                  Collapse all folders
+                </button>
+                <div className="dv-ws-menu-sep" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dv-ws-menu-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenFolder();
+                  }}
+                >
+                  Open another folder…
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dv-ws-menu-item is-danger"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onCloseFolder();
+                  }}
+                >
+                  Close folder
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="dv-ws-tree-scroll" ref={treeScrollRef}>
@@ -439,93 +497,6 @@ export function WorkspaceSidebar({
           className="dv-ws-portal-host"
           hidden={effectivePane !== 'contents' || contentSlot === null}
         />
-
-        <div className="dv-ws-footer" ref={menuRef}>
-          <button
-            type="button"
-            className="dv-btn dv-btn--icon dv-btn--ghost"
-            onClick={onOpenFolder}
-            aria-label="Open another folder"
-            title="Open another folder…"
-          >
-            <FolderPlus size={14} />
-          </button>
-
-          <span className="dv-ws-footer-name" title={folder.rootName}>
-            {folder.rootName}
-          </span>
-
-          <button
-            type="button"
-            className="dv-btn dv-btn--icon dv-btn--ghost"
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-label="Folder options"
-            aria-expanded={menuOpen}
-            title="Folder options"
-          >
-            <MoreVertical size={14} />
-          </button>
-
-          <button
-            type="button"
-            className="dv-btn dv-btn--icon dv-btn--ghost"
-            onClick={onToggleSidebar}
-            aria-label="Hide sidebar"
-            title="Hide sidebar (Ctrl/Cmd + B)"
-          >
-            <PanelLeftClose size={14} />
-          </button>
-
-          {menuOpen && (
-            <div className="dv-ws-menu" role="menu">
-              <button
-                type="button"
-                role="menuitem"
-                className="dv-ws-menu-item"
-                onClick={() => {
-                  setExpandedDirs(collectAllDirPaths(treeRoot));
-                  setMenuOpen(false);
-                }}
-              >
-                Expand all folders
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="dv-ws-menu-item"
-                onClick={() => {
-                  setExpandedDirs(new Set());
-                  setMenuOpen(false);
-                }}
-              >
-                Collapse all folders
-              </button>
-              <div className="dv-ws-menu-sep" />
-              <button
-                type="button"
-                role="menuitem"
-                className="dv-ws-menu-item"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenFolder();
-                }}
-              >
-                Open another folder…
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="dv-ws-menu-item is-danger"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onCloseFolder();
-                }}
-              >
-                Close folder
-              </button>
-            </div>
-          )}
-        </div>
 
         <div
           className={`dv-ws-resize-handle ${resizing ? 'is-resizing' : ''}`}

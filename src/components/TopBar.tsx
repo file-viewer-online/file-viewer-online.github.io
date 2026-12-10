@@ -99,23 +99,6 @@ export function TopBar({
           <span className="dv-brand-text">File Viewer</span>
         </button>
 
-        {hasWorkspace && (
-          <button
-            type="button"
-            className={`dv-ws-topbar-toggle ${workspaceSidebarOpen ? 'is-open' : ''}`}
-            onClick={onToggleWorkspaceSidebar}
-            aria-label={workspaceSidebarOpen ? 'Hide folder sidebar' : 'Show folder sidebar'}
-            aria-expanded={workspaceSidebarOpen}
-            title={
-              workspaceSidebarOpen
-                ? 'Hide sidebar (Ctrl/Cmd + B)'
-                : 'Show sidebar (Ctrl/Cmd + B)'
-            }
-          >
-            <SidebarToggleGlyph open={workspaceSidebarOpen} />
-          </button>
-        )}
-
         {tabs.length > 0 && (
           <>
             <span className="dv-divider-v" aria-hidden="true" />
@@ -229,16 +212,37 @@ export function TopBar({
           {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
         </button>
 
-        {activeTabId && onHideHeader && (
-          <button
-            type="button"
-            className="dv-btn dv-btn--icon dv-btn--ghost"
-            onClick={onHideHeader}
-            aria-label="Hide header and toolbar"
-            title="Hide header & toolbar (Shift+F)"
-          >
-            <PanelTopClose size={15} />
-          </button>
+        {(hasWorkspace || (activeTabId && onHideHeader)) && (
+          <>
+            <span className="dv-divider-v" aria-hidden="true" />
+            {hasWorkspace && (
+              <button
+                type="button"
+                className={`dv-ws-topbar-toggle ${workspaceSidebarOpen ? 'is-open' : ''}`}
+                onClick={onToggleWorkspaceSidebar}
+                aria-label={workspaceSidebarOpen ? 'Hide folder sidebar' : 'Show folder sidebar'}
+                aria-expanded={workspaceSidebarOpen}
+                title={
+                  workspaceSidebarOpen
+                    ? 'Hide sidebar (Ctrl/Cmd + B)'
+                    : 'Show sidebar (Ctrl/Cmd + B)'
+                }
+              >
+                <SidebarToggleGlyph open={workspaceSidebarOpen} />
+              </button>
+            )}
+            {activeTabId && onHideHeader && (
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon dv-btn--ghost"
+                onClick={onHideHeader}
+                aria-label="Hide header and toolbar"
+                title="Hide header & toolbar (Shift+F)"
+              >
+                <PanelTopClose size={15} />
+              </button>
+            )}
+          </>
         )}
       </div>
     </header>
