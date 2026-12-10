@@ -3,6 +3,36 @@
 All notable refinements, format improvements, and fixes to **File Viewer Online** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] — 2026-12-10
+
+Typora-style local folder workspace with unified `Files | Contents` sidebar, smooth iPhone/mobile large-video playback, custom player controls with in-fullscreen landscape/portrait rotation, and mobile top-bar & XMind footer polish.
+
+### Added
+- **Typora-Style Local Folder Workspace (`WorkspaceSidebar`)**:
+  - Open local folders via `showDirectoryPicker()`, `<input webkitdirectory>`, or drag-and-drop with a unified `Files | Contents` left rail (hosting PDF outlines, Markdown/DOCX TOCs, Code symbols, ZIP contents, SQLite tables, and 3D parts inside a single collapsible sidebar via `WorkspaceSidebarContext`).
+  - Added preview vs. pinned tabs, live file filtering, and `Ctrl/Cmd + B` / `Ctrl/Cmd + Shift + O` shortcuts.
+- **Custom Video Player Controls & In-Fullscreen Landscape/Portrait Rotation (`VideoOverlayControls`, `MediaViewer`)**:
+  - Replaced native `<video controls>` with a lightweight auto-hiding overlay featuring Play/Pause, buffered & played scrubber with angle-aware pointer projection (`0°` / `+90°` / `-90°`), Mute/Volume, playback speed cycler (`0.5x`–`2x`), `Landscape`/`Portrait` toggle (`R`), `180°` hand-flip toggle, and container fullscreen (`F`).
+  - Supports iPhone web fullscreen with rotated landscape playback even when iOS Portrait Orientation Lock is enabled, safe-area inset handling for Dynamic Island and Home Indicator, progressive OS container fullscreen + Android `screen.orientation.lock` when supported, and an optional iOS native player (`webkitEnterFullscreen`) fallback button.
+- **MP4/MOV Video Codec Sniffing (`mp4CodecSniff.ts`)**:
+  - Reads the first 128 KB of local MP4/MOV/M4V files to display H.264 / HEVC / VP9 / AV1 codec labels in the media stats pill and warn iOS users when a software-decoded codec may drop frames.
+
+### Changed
+- **Top-Right Layout Controls & Cleaner Sidebar Chrome**:
+  - Moved the collapsible workspace sidebar toggle into the top-right layout button group alongside Focus Mode (`Hide header & toolbar`), removed the redundant bottom sidebar footer, and kept Focus Mode edge restore controls non-intrusive.
+- **Mobile Navigation & XMind Status Bar Polish**:
+  - Hid prominent `Open folder` buttons on narrow mobile screens (adapting mobile dropzone copy to `Tap to open a file`), while retaining capability-gated Command Palette access (`supportsDirectorySelection`) and synchronous `<input webkitdirectory>` triggering.
+  - Balanced mobile top-bar proportions (`32×32` brand mark inside a `34×34` container matching `34×34` action buttons and `34px` tabs) and fixed right-edge padding/clipping around the active tab close (`×`) button.
+  - Removed XMind's bottom-right floating node card (`.dv-xm-float-card`) and moved selected topic title, `Branch MD` copy action, links, notes, and keyboard hints into a compact bottom `.dv-status-bar` consistent with `CsvViewer`.
+- **Offline Service Worker (`sw.js` v21)**: Updated cache versions through `fvo-shell-v21` / `fvo-assets-v21`.
+
+### Fixed
+- **Smooth Large-File Video Playback on iPhone / Mobile**:
+  - Removed CSS `contain: layout paint style`, `transform: translateZ(0)`, `backface-visibility: hidden`, and `backdrop-filter` from the normal unrotated video stage so iOS WebKit preserves direct `AVPlayerLayer` hardware scanout.
+  - Switched Apple mobile and `> 32 MB` media to `preload="metadata"`, preserved zero-copy `File` Blob URLs with explicit MIME typing, and removed `disableRemotePlayback`.
+
+---
+
 ## [1.3.0] — 2026-12-09
 
 Universal binary/Hex inspection, extended archives (7z/RAR/BZ2/XZ/Zstd/CAB), GPX route & elevation viewer, OFD fixed-layout documents, Unreal Engine `.uasset` inspector, lossless 64-bit JSON numbers, ephemeral zero-storage sessions, and smoother video playback.
