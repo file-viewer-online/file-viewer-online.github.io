@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Download,
   Film,
+  Maximize2,
   Music,
   PictureInPicture2,
   Repeat,
@@ -20,8 +21,17 @@ import { getTabBlob } from '../types';
 import { downloadBlob, stripExtension } from '../utils/clipboard';
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes } from '../utils/formatBytes';
+import { sniffMp4VideoCodec, type Mp4CodecInfo } from '../utils/mp4CodecSniff';
 
 const SPEEDS = [0.5, 1, 1.25, 1.5, 2] as const;
+const LARGE_MEDIA_PRELOAD_BYTES = 32 * 1024 * 1024;
+
+function isAppleMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1;
+}
 
 const playbackPositionCache = new Map<string, number>();
 
@@ -58,14 +68,20 @@ function formatDuration(sec: number): string {
 export default function MediaViewer({ tab, onNotify }: ViewerProps) {
   const isVideo = tab.kind === 'video';
   const mime = useMemo(() => getMimeType(tab.name, tab.kind), [tab.name, tab.kind]);
+  const isAppleMobile = useMemo(() => isAppleMobileDevice(), []);
+  const shouldUseMetadataPreload =
+    Boolean(tab.streamUrl) || isAppleMobile || tab.size > LARGE_MEDIA_PRELOAD_BYTES;
 
   const [mediaSrc, setMediaSrc] = useState('');
   const [speed, setSpeed] = useState<number>(1);
   const [loop, setLoop] = useState(false);
   const [duration, setDuration] = useState<number | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
+  const [codecInfo, setCodecInfo] = useState<Mp4CodecInfo | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [highFrameDrop, setHighFrameDrop] = useState(false);
+  const [dropRatePct, setDropRatePct] = useState<number | null>(null);
+  const [stalledCount, setStalledCount] = useState(0);
   const [perfHintDismissed, setPerfHintDismissed] = useState(false);
 
   const mediaRef = useRef<(HTMLVideoElement & HTMLAudioElement) | null>(null);
@@ -104,8 +120,12 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     if (tab.streamUrl) {
       src = tab.streamUrl;
     } else if (tab.blob) {
-      // Pass underlying File/Blob directly without .slice() so OS-backed range reads stay zero-copy
-      createdUrl = URL.createObjectURL(tab.blob);
+      // Preserve zero-copy File backing while ensuring explicit media MIME type for WebKit
+      const srcBlob =
+        tab.blob.type && tab.blob.type !== 'application/octet-stream'
+          ? tab.blob
+          : tab.blob.slice(0, tab.blob.size, mime);
+      createdUrl = URL.createObjectURL(srcBlob);
       src = createdUrl;
     } else {
       createdUrl = URL.createObjectURL(new Blob([tab.buffer], { type: mime }));
@@ -115,9 +135,12 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     setMediaSrc(src);
     setDuration(null);
     setDims(null);
+    setCodecInfo(null);
     setMediaError(null);
     setSpeed(1);
     setHighFrameDrop(false);
+    setDropRatePct(null);
+    setStalledCount(0);
     setPerfHintDismissed(false);
     prevQualityRef.current = null;
 
@@ -146,12 +169,54 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
   }, [tab.id, tab.buffer, tab.blob, tab.streamUrl, mime, stopDropMonitor]);
 
   useEffect(() => {
+    if (!isVideo || !tab.blob) {
+      setCodecInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void sniffMp4VideoCodec(tab.blob).then((info) => {
+      if (!cancelled) {
+        setCodecInfo(info);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isVideo, tab.id, tab.blob]);
+
+  useEffect(() => {
     const el = mediaRef.current ?? activeMediaNodeRef.current;
     if (el) {
       el.playbackRate = speed;
       el.loop = loop;
     }
   }, [speed, loop, mediaSrc]);
+
+  const handleFullscreen = useCallback(() => {
+    const el = (mediaRef.current ?? activeMediaNodeRef.current) as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    if (isAppleMobile && typeof el.webkitEnterFullscreen === 'function') {
+      try {
+        el.webkitEnterFullscreen();
+        return;
+      } catch {
+        // Fall through to standard Fullscreen API
+      }
+    }
+    if (typeof el.requestFullscreen === 'function') {
+      void el.requestFullscreen().catch(() => {
+        el.webkitEnterFullscreen?.();
+      });
+    } else {
+      el.webkitEnterFullscreen?.();
+    }
+  }, [isAppleMobile]);
 
   const seekBy = (deltaSec: number, pauseFirst = false) => {
     const el = mediaRef.current ?? activeMediaNodeRef.current;
@@ -203,13 +268,12 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
       } else if (e.key === 'm' || e.key === 'M') {
         el.muted = !el.muted;
       } else if (isVideo && (e.key === 'f' || e.key === 'F')) {
-        if (document.fullscreenElement) void document.exitFullscreen();
-        else void el.requestFullscreen?.();
+        handleFullscreen();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isVideo]);
+  }, [isVideo, handleFullscreen]);
 
   const startDropMonitor = () => {
     if (!isVideo || highFrameDrop || perfHintDismissed) return;
@@ -224,7 +288,8 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
       if (!prev || q.totalVideoFrames < 90) return;
       const dTotal = q.totalVideoFrames - prev.total;
       const dDrop = q.droppedVideoFrames - prev.dropped;
-      if (dTotal >= 30 && dDrop / dTotal > 0.2) {
+      if (dTotal >= 30 && dDrop / dTotal > 0.15) {
+        setDropRatePct(Math.min(100, Math.round((dDrop / dTotal) * 100)));
         setHighFrameDrop(true);
         stopDropMonitor();
       }
@@ -415,6 +480,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
             {isVideo ? <Film size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} /> : null}
             {[
               dims ? `${dims.w} × ${dims.h}` : '',
+              codecInfo?.codecLabel ?? '',
               duration !== null ? formatDuration(duration) : '',
               tab.size > 0 ? formatBytes(tab.size) : '',
             ]
@@ -444,6 +510,17 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
               )}
             </>
           )}
+          {isVideo && (
+            <button
+              type="button"
+              className="dv-btn dv-btn--icon"
+              onClick={handleFullscreen}
+              aria-label="Fullscreen"
+              title="Fullscreen / iOS native player (F)"
+            >
+              <Maximize2 size={13} />
+            </button>
+          )}
           <button type="button" className="dv-btn" onClick={handleDownload}>
             <Download size={13} />
             <span>Download</span>
@@ -457,23 +534,41 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
         </div>
       )}
 
-      {isVideo && highFrameDrop && !perfHintDismissed && !mediaError && (
-        <div className="dv-media-perf-hint" role="status">
-          <AlertTriangle size={14} />
-          <span>
-            High frame drop detected — browser hardware decoding may be inactive for this codec or
-            resolution. Check browser hardware acceleration or download to play natively.
-          </span>
-          <button
-            type="button"
-            className="dv-btn dv-btn--icon dv-btn--ghost"
-            aria-label="Dismiss playback notice"
-            onClick={() => setPerfHintDismissed(true)}
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
+      {isVideo &&
+        !perfHintDismissed &&
+        !mediaError &&
+        (highFrameDrop ||
+          (isAppleMobile && Boolean(codecInfo?.softwareRiskOnIos)) ||
+          stalledCount >= 3) && (
+          <div className="dv-media-perf-hint" role="status">
+            <AlertTriangle size={14} />
+            <span>
+              {isAppleMobile && codecInfo?.softwareRiskOnIos && codecInfo.softwareRiskReason
+                ? codecInfo.softwareRiskReason
+                : highFrameDrop && isAppleMobile
+                ? `High frame drop (${dropRatePct ?? 0}%) — inline playback on iPhone can throttle large high-bitrate videos. Try Native Fullscreen or check Low Power Mode.`
+                : highFrameDrop
+                ? `High frame drop (${dropRatePct ?? 0}%${codecInfo ? ` · ${codecInfo.codecLabel}` : ''}) — browser hardware decoding may be inactive. Check browser hardware acceleration or play natively.`
+                : 'Frequent buffering stalls detected — try Native Fullscreen or open in a native player.'}
+            </span>
+            <button
+              type="button"
+              className="dv-btn"
+              onClick={handleFullscreen}
+              title="Open native fullscreen player"
+            >
+              Native Fullscreen
+            </button>
+            <button
+              type="button"
+              className="dv-btn dv-btn--icon dv-btn--ghost"
+              aria-label="Dismiss playback notice"
+              onClick={() => setPerfHintDismissed(true)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
 
       {isVideo ? (
         <div className="dv-video-stage">
@@ -484,11 +579,16 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
               src={mediaSrc}
               controls
               playsInline
-              preload={tab.streamUrl ? 'metadata' : 'auto'}
-              disableRemotePlayback
+              preload={shouldUseMetadataPreload ? 'metadata' : 'auto'}
               onPlay={startDropMonitor}
               onPause={stopDropMonitor}
               onEnded={stopDropMonitor}
+              onWaiting={(e) => {
+                const v = e.currentTarget;
+                if (!v.paused && !v.seeking) {
+                  setStalledCount((c) => c + 1);
+                }
+              }}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
                 if (Number.isFinite(v.duration)) {
@@ -529,7 +629,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
                 className="dv-audio-el"
                 src={mediaSrc}
                 controls
-                preload={tab.streamUrl ? 'metadata' : 'auto'}
+                preload={shouldUseMetadataPreload ? 'metadata' : 'auto'}
                 onPlay={handleAudioPlay}
                 onLoadedMetadata={(e) => {
                   const a = e.currentTarget;

@@ -421,7 +421,6 @@
   padding: 0;
   background: #000000;
   overflow: hidden;
-  contain: layout paint style;
 }
 
 .dv-video-el {
@@ -434,13 +433,12 @@
   outline: none;
   background: #000000;
   box-shadow: none;
-  transform: translateZ(0);
-  backface-visibility: hidden;
 }
 
 .dv-media-perf-hint {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 14px;
   border-bottom: 1px solid rgba(217, 119, 6, 0.32);
@@ -457,7 +455,7 @@
 
 .dv-media-perf-hint span {
   flex: 1;
-  min-width: 0;
+  min-width: 180px;
 }
 
 .dv-audio-stage {
