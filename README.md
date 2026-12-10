@@ -22,7 +22,7 @@ Before loading a full file into memory, the viewer skips folders, executables/in
 - `Shift + F` / `Esc`: Toggle full-screen Focus mode (hide/show header & toolbar)
 - `/`, `Enter`, `Shift+Enter`: In-viewer search and match navigation
 - `?`: Keyboard shortcuts guide
-- Local IndexedDB session persistence & desktop PWA OS file handler support
+- Zero-storage ephemeral sessions (files stay strictly in tab memory) & desktop PWA OS file handler support
 
 ## Changelog & Releases
 

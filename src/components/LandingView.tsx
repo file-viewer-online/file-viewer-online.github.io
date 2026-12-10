@@ -122,7 +122,7 @@ export function LandingView({
             viewer, and live font waterfall specimens.
           </li>
           <li>
-            <strong>Images, Audio, Video &amp; Subtitles (.png, .jpg, .webp, .svg, .mp3, .mp4, .srt, .vtt).</strong>{' '}
+            <strong>Images, Audio, Video &amp; Subtitles (.png, .jpg, .webp, .svg, .mp3, .mp4, .mkv, .webm, .srt, .vtt).</strong>{' '}
             Zoom/pan/rotate image canvas, media playback via zero-copy object URLs, and searchable
             subtitle cue lists.
           </li>
@@ -137,8 +137,9 @@ export function LandingView({
 
         <h3>Is my file uploaded anywhere?</h3>
         <p>
-          No. Every parser and WebAssembly engine (including SQLite) runs locally from bundled
-          assets in your browser tab. Closing your tabs clears the local IndexedDB workspace cache.
+          No. Every parser and WebAssembly engine (including SQLite) runs strictly in memory inside
+          your browser tab. Files are never uploaded or saved to disk — refreshing or closing the
+          browser tab clears everything immediately.
         </p>
 
         <h3>Which files are filtered out?</h3>

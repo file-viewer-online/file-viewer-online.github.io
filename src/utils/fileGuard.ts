@@ -59,8 +59,8 @@ export function getDynamicLimits(): DynamicLimits {
   return {
     scale: clampScale,
     media: {
-      soft: Math.min(1024 * MB, Math.round(500 * clampScale) * MB),
-      hard: 2048 * MB,
+      soft: Math.min(2048 * MB, Math.round(1024 * clampScale) * MB),
+      hard: 4096 * MB,
     },
     pdfImage: {
       soft: Math.min(300 * MB, Math.round(150 * clampScale) * MB),
@@ -191,9 +191,12 @@ const MEDIA_EXTS = new Set([
   'opus',
   'mp4',
   'webm',
+  'mkv',
   'mov',
   'm4v',
   'ogv',
+  '3gp',
+  '3g2',
 ]);
 
 const PDF_RASTER_EXTS = new Set([
@@ -281,9 +284,12 @@ const ZERO_COPY_EXTS = new Set([
   'opus',
   'mp4',
   'webm',
+  'mkv',
   'mov',
   'm4v',
   'ogv',
+  '3gp',
+  '3g2',
   '3mf',
   'stl',
   'obj',
@@ -329,6 +335,11 @@ function getBaseAndExt(name: string): { base: string; ext: string } {
   const base = (name.split('/').pop() ?? name).toLowerCase().trim();
   const ext = base.includes('.') ? base.split('.').pop() ?? '' : '';
   return { base, ext };
+}
+
+export function isMediaExt(name: string): boolean {
+  const { ext } = getBaseAndExt(name);
+  return MEDIA_EXTS.has(ext);
 }
 
 export function isZeroCopyStreamingExt(name: string): boolean {

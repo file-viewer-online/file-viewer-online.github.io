@@ -24,6 +24,7 @@ import type {
 } from './types';
 import { detectFileKind, sniffTextKind } from './utils/fileDetect';
 import {
+  isMediaExt,
   isZeroCopyStreamingExt,
   MAX_BATCH_FILES,
   validateFileBuffer,
@@ -31,12 +32,7 @@ import {
   validateFilePreRead,
 } from './utils/fileGuard';
 import { formatBytes } from './utils/formatBytes';
-import {
-  clearPersistedSession,
-  loadPersistedSession,
-  saveActiveTabId,
-  savePersistedSession,
-} from './utils/sessionStore';
+import { purgeLegacySessionStorage } from './utils/sessionStore';
 
 const CHUNK_RELOAD_KEY = 'fvo-chunk-reload-ts';
 
@@ -260,7 +256,6 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
-  const hydratedRef = useRef(false);
 
   const notify = useCallback((message: string, tone: ToastTone = 'info') => {
     setToast({ message, tone });
@@ -332,6 +327,28 @@ export default function App() {
     []
   );
 
+  const openStreamUrlAsTab = useCallback(
+    (name: string, streamUrl: string, headBuffer: ArrayBuffer, size: number) => {
+      const { kind, detectedEncoding } = detectFileKind(name, headBuffer);
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const newTab: OpenFileTab = {
+        id,
+        name,
+        size,
+        buffer: new ArrayBuffer(0),
+        streamUrl,
+        kind,
+        detectedKind: kind,
+        encoding: 'auto',
+        detectedEncoding,
+        addedAt: Date.now(),
+      };
+      setTabs((prev) => [...prev, newTab]);
+      setActiveTabId(id);
+    },
+    []
+  );
+
   const openValidatedBuffer = useCallback(
     (name: string, buffer: ArrayBuffer) => {
       const check = validateFileBuffer(name, buffer);
@@ -379,7 +396,15 @@ export default function App() {
             continue;
           }
 
-          if (isZeroCopyStreamingExt(file.name)) {
+          const sniffedKind = detectFileKind(file.name, headBuf).kind;
+          const shouldStreamBlob =
+            isZeroCopyStreamingExt(file.name) ||
+            sniffedKind === 'video' ||
+            sniffedKind === 'audio' ||
+            sniffedKind === 'pdf' ||
+            sniffedKind === 'image';
+
+          if (shouldStreamBlob) {
             openBlobAsTab(file.name, file, headBuf);
           } else {
             const buffer = await file.arrayBuffer();
@@ -490,19 +515,91 @@ export default function App() {
       );
 
       notify('Fetching remote file…');
+      const abortCtrl = new AbortController();
       try {
-        const res = await fetch(parsedUrl.toString());
+        const res = await fetch(parsedUrl.toString(), { signal: abortCtrl.signal });
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
         const lenHeader = Number(res.headers.get('content-length') ?? '0');
+        const contentType = res.headers.get('content-type') ?? '';
         if (Number.isFinite(lenHeader) && lenHeader > 0) {
           const pre = validateFilePreRead(pathName, lenHeader);
           if (pre.status === 'block') {
+            abortCtrl.abort();
             notify(`Blocked ${pathName} (${formatBytes(lenHeader)}): ${pre.reason}`, 'warn');
             return;
           }
         }
+
+        const isRemoteMedia = isMediaExt(pathName) || /^video\/|^audio\//i.test(contentType);
+        if (isRemoteMedia) {
+          let headBuf = new ArrayBuffer(0);
+          if (res.body) {
+            const reader = res.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let total = 0;
+            try {
+              while (total < HEADER_SNIFF_BYTES) {
+                const { done, value } = await reader.read();
+                if (done || !value) break;
+                const need = Math.min(value.byteLength, HEADER_SNIFF_BYTES - total);
+                chunks.push(need === value.byteLength ? value : value.subarray(0, need));
+                total += need;
+              }
+            } catch {
+              // Ignore stream cancel errors after collecting header bytes
+            } finally {
+              abortCtrl.abort();
+            }
+            const merged = new Uint8Array(total);
+            let off = 0;
+            for (const c of chunks) {
+              merged.set(c, off);
+              off += c.byteLength;
+            }
+            headBuf = merged.buffer;
+          } else {
+            const blob = await res.blob();
+            headBuf = await blob.slice(0, HEADER_SNIFF_BYTES).arrayBuffer();
+            const headCheck = validateFileHeader(pathName, new Uint8Array(headBuf));
+            if (headCheck.status === 'block') {
+              notify(`Skipped ${pathName}: ${headCheck.reason}`, 'warn');
+              return;
+            }
+            openBlobAsTab(pathName, blob, headBuf);
+            notify(`Opened ${pathName}`);
+            return;
+          }
+
+          const headCheck = validateFileHeader(pathName, new Uint8Array(headBuf));
+          if (headCheck.status === 'block') {
+            notify(`Skipped ${pathName}: ${headCheck.reason}`, 'warn');
+            return;
+          }
+          openStreamUrlAsTab(
+            pathName,
+            parsedUrl.toString(),
+            headBuf,
+            Number.isFinite(lenHeader) && lenHeader > 0 ? lenHeader : 0
+          );
+          notify(`Opened ${pathName}`);
+          return;
+        }
+
+        if (isZeroCopyStreamingExt(pathName)) {
+          const blob = await res.blob();
+          const headBuf = await blob.slice(0, HEADER_SNIFF_BYTES).arrayBuffer();
+          const headCheck = validateFileHeader(pathName, new Uint8Array(headBuf));
+          if (headCheck.status === 'block') {
+            notify(`Skipped ${pathName}: ${headCheck.reason}`, 'warn');
+            return;
+          }
+          openBlobAsTab(pathName, blob, headBuf);
+          notify(`Opened ${pathName}`);
+          return;
+        }
+
         const buffer = await res.arrayBuffer();
         const check = validateFileBuffer(pathName, buffer);
         if (check.status === 'block') {
@@ -512,54 +609,27 @@ export default function App() {
         openBufferAsTab(pathName, buffer, buffer.byteLength);
         notify(`Opened ${pathName}`);
       } catch {
-        notify('Could not fetch URL (network error or CORS blocked)', 'warn');
+        if (!abortCtrl.signal.aborted) {
+          notify('Could not fetch URL (network error or CORS blocked)', 'warn');
+        }
       }
     },
-    [openBufferAsTab, notify]
+    [openBlobAsTab, openStreamUrlAsTab, openBufferAsTab, notify]
   );
 
   useEffect(() => {
-    let cancelled = false;
+    purgeLegacySessionStorage();
+
     const params = new URLSearchParams(window.location.search);
     const sampleParam = params.get('sample');
     const urlParam = params.get('url');
 
-    loadPersistedSession().then((session) => {
-      if (cancelled) return;
-      if (session && session.tabs.length > 0) {
-        setTabs(session.tabs);
-        setActiveTabId(session.activeTabId);
-      }
-      hydratedRef.current = true;
-
-      if (sampleParam) {
-        void handleLoadSample(sampleParam);
-      } else if (urlParam) {
-        void openFromUrl(urlParam);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [handleLoadSample, openFromUrl]);
-
-  const activeTabIdRef = useRef<string | null>(activeTabId);
-  activeTabIdRef.current = activeTabId;
-
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    if (tabs.length === 0) {
-      void clearPersistedSession();
-    } else {
-      savePersistedSession(tabs, activeTabIdRef.current);
+    if (sampleParam) {
+      void handleLoadSample(sampleParam);
+    } else if (urlParam) {
+      void openFromUrl(urlParam);
     }
-  }, [tabs]);
-
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    saveActiveTabId(activeTabId);
-  }, [activeTabId]);
+  }, [handleLoadSample, openFromUrl]);
 
   useEffect(() => {
     if (!('launchQueue' in window) || !window.launchQueue) return;

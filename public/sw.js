@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'fvo-shell-v11';
-const ASSETS_CACHE = 'fvo-assets-v11';
+const SHELL_CACHE = 'fvo-shell-v12';
+const ASSETS_CACHE = 'fvo-assets-v12';
 const MAX_CACHED_ASSETS = 200;
 
 self.addEventListener('install', (event) => {
@@ -39,6 +39,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (url.origin !== self.location.origin) return;
 
   // Navigation requests: always try fresh network first so index.html matches live chunk hashes

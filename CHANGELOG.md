@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Pure client-side binary package parser (`uassetParser.ts`) and lazy-loaded `UAssetViewer` supporting Unreal Engine 4 (4.0–4.27) and Unreal Engine 5 (5.0–5.7+) packages (including heuristic layout inference and honest notices for unversioned cooked packages whose payloads live in companion `.uexp`/`.ubulk` files).
   - Displays package summary (Engine version, UE4/UE5 format versions, Editor vs Cooked mode, GUID/IoHash, flags), embedded `FObjectThumbnail` preview gallery (PNG/JPEG/WebP and raw BGRA8 with one-click Save), searchable & virtualized `Exports`, `Imports` dependency table, `NameMap` (`FName`) table, `AssetRegistry` metadata tags, Soft Package References, and one-click JSON summary export.
 
+### Changed
+- **Zero-Storage Ephemeral Sessions**: Removed IndexedDB file caching (`fvo-db`) and automatically purge legacy stored session data on startup, ensuring opened files remain strictly in browser tab memory and clear immediately when refreshing or closing Chrome (FAQ and README copy updated to match).
+
+### Fixed
+- **Video Decoding, Streaming & Playback Smoothness**:
+  - Added direct HTTP Byte-Range URL streaming (`streamUrl`) for remote videos opened via `?url=` or Command Palette (sniffing only the first 64 KB header before aborting the probe fetch), and extended zero-copy `File` object URL streaming to `.mkv`/`.3gp`/`.3g2` and sniffed binary media without `.slice()` re-wrapping.
+  - Updated `<video>` stage styling to unlock hardware video overlay promotion (`border-radius: 0`, `box-shadow: none`, GPU layer hint, `contain: layout paint style`), added deterministic hardware video decoder teardown on tab switch/unmount (`pause()`, `removeAttribute('src')`, `load()`), `fastSeek` scrubbing, playback position resume, and zero-overhead dropped-frame diagnostics.
+
 ---
 
 ## [1.2.0] — 2026-12-08

@@ -124,9 +124,12 @@ const EXT_MAP: Record<string, FileKind> = {
   // Video
   mp4: 'video',
   webm: 'video',
+  mkv: 'video',
   mov: 'video',
   m4v: 'video',
   ogv: 'video',
+  '3gp': 'video',
+  '3g2': 'video',
 
   // Email, Calendar, Contacts, Web Archives
   eml: 'record',
@@ -647,10 +650,15 @@ export function getMimeType(filename: string, kind: FileKind): string {
       return 'video/mp4';
     case 'webm':
       return 'video/webm';
+    case 'mkv':
+      return 'video/x-matroska';
     case 'mov':
       return 'video/quicktime';
     case 'ogv':
       return 'video/ogg';
+    case '3gp':
+    case '3g2':
+      return 'video/3gpp';
     case 'ttf':
       return 'font/ttf';
     case 'otf':
@@ -983,7 +991,7 @@ export const FORMAT_META: Record<
   psd: { label: 'Photoshop (.psd)', shortLabel: 'PSD', description: 'Photoshop composite preview & layer tree' },
   image: { label: 'Image / RAW / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, GIF, TIFF, Camera RAW and SVG' },
   audio: { label: 'Audio', shortLabel: 'AUD', description: 'MP3, WAV, OGG, M4A, FLAC and AAC' },
-  video: { label: 'Video', shortLabel: 'VID', description: 'MP4, WebM, MOV and OGV' },
+  video: { label: 'Video', shortLabel: 'VID', description: 'MP4, WebM, MKV, MOV and OGV' },
   record: { label: 'Email / Calendar / Contact / MHTML', shortLabel: 'MSG', description: 'EML, MHTML, ICS and VCF structured records' },
   code: { label: 'Code / Web / Text', shortLabel: 'CODE', description: 'HTML preview, source code, config and plain text' },
   zip: { label: 'Archive (.zip/.skill/.tar.gz/.gz)', shortLabel: 'ARC', description: 'ZIP, Skill, TAR, TAR.GZ & GZIP explorer' },

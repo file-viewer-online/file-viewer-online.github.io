@@ -43,6 +43,7 @@ export interface OpenFileTab {
   size: number;
   buffer: ArrayBuffer;
   blob?: Blob;
+  streamUrl?: string;
   kind: FileKind;
   detectedKind: FileKind;
   encoding: EncodingChoice;
