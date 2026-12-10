@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import { TocSidebar } from '../components/TocSidebar';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/domSearch';
@@ -68,6 +69,14 @@ export default function MarkdownViewer({
     byEnc.set(tab.encoding, result);
     return result;
   }, [tab.buffer, tab.encoding, decoded.text]);
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Outline',
+    count: rendered.headings.length,
+    available: mode === 'preview' && rendered.headings.length > 0,
+    localOpen: showToc,
+    setLocalOpen: setShowToc,
+  });
 
   useEffect(() => {
     setActiveHeadingId(rendered.headings[0]?.id ?? null);
@@ -263,8 +272,8 @@ ${rendered.html}
           {mode === 'preview' && rendered.headings.length > 0 && (
             <button
               type="button"
-              className={`dv-btn ${showToc ? 'is-active' : ''}`}
-              onClick={() => setShowToc((v) => !v)}
+              className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+              onClick={slot.toggleSidebar}
             >
               <List size={13} />
               <span>Contents ({rendered.headings.length})</span>
@@ -387,8 +396,9 @@ ${rendered.html}
             headings={rendered.headings}
             activeId={activeHeadingId}
             onSelect={handleSelectHeading}
-            open={showToc}
-            onToggle={() => setShowToc((v) => !v)}
+            open={slot.isPortaled ? true : showToc}
+            onToggle={slot.isPortaled ? undefined : () => setShowToc((v) => !v)}
+            portalHost={slot.portalHost}
           />
         )}
 

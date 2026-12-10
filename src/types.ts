@@ -52,6 +52,8 @@ export interface OpenFileTab {
   encoding: EncodingChoice;
   detectedEncoding: string;
   addedAt: number;
+  workspacePath?: string;
+  isPreview?: boolean;
 }
 
 export function getTabBlob(tab: OpenFileTab, mimeType: string): Blob {
@@ -100,5 +102,6 @@ export interface LaunchQueue {
 declare global {
   interface Window {
     launchQueue?: LaunchQueue;
+    showDirectoryPicker?: (options?: { mode?: 'read' | 'readwrite' }) => Promise<FileSystemDirectoryHandle>;
   }
 }

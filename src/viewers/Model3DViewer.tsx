@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type * as ThreeTypes from 'three';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { ViewerProps } from '../types';
 import { getTabArrayBuffer, getTabBlob } from '../types';
 import type { BlendSceneInfo } from '../utils/blendParser';
@@ -126,6 +127,14 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
   const [hiddenPartIds, setHiddenPartIds] = useState<Set<string>>(() => new Set());
   const [soloPartId, setSoloPartId] = useState<string | null>(null);
   const [showParts, setShowParts] = useState(false);
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Parts',
+    count: parts.length,
+    available: parts.length > 0,
+    localOpen: showParts,
+    setLocalOpen: setShowParts,
+  });
 
   const [upAxis, setUpAxis] = useState<'z' | 'y'>(defaultUpAxis);
   const [shading, setShading] = useState<ShadingMode>('lit');
@@ -1052,8 +1061,8 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
           {parts.length > 0 && (
             <button
               type="button"
-              className={`dv-btn ${showParts ? 'is-active' : ''}`}
-              onClick={() => setShowParts((v) => !v)}
+              className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+              onClick={slot.toggleSidebar}
             >
               <Layers size={13} />
               <span>Parts ({parts.length})</span>
@@ -1253,7 +1262,7 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
       )}
 
       <div className="dv-3d-main">
-        {!showParts && parts.length > 0 && (
+        {!slot.isPortaled && !showParts && parts.length > 0 && (
           <button
             type="button"
             className="dv-sidebar-edge-btn is-left"
@@ -1264,72 +1273,74 @@ export default function Model3DViewer({ tab, onNotify }: ViewerProps) {
             <PanelLeftOpen size={15} />
           </button>
         )}
-        {showParts && parts.length > 0 && (
-          <aside className="dv-3d-sidebar" aria-label="Model parts">
-            <div className="dv-3d-sidebar-head">
-              <span className="dv-toc-title" style={{ margin: 0 }}>
-                Parts ({parts.length})
-              </span>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                {(soloPartId !== null || hiddenPartIds.size > 0) && (
+        {(slot.isPortaled || showParts) && parts.length > 0 &&
+          slot.renderSidebar(
+            <aside className="dv-3d-sidebar" aria-label="Model parts">
+              <div className="dv-3d-sidebar-head">
+                <span className="dv-toc-title" style={{ margin: 0 }}>
+                  Parts ({parts.length})
+                </span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  {(soloPartId !== null || hiddenPartIds.size > 0) && (
+                    <button
+                      type="button"
+                      className="dv-json-mini-btn"
+                      onClick={() => {
+                        setSoloPartId(null);
+                        setHiddenPartIds(new Set());
+                      }}
+                    >
+                      Show all
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="dv-json-mini-btn"
-                    onClick={() => {
-                      setSoloPartId(null);
-                      setHiddenPartIds(new Set());
-                    }}
+                    className="dv-btn dv-btn--icon dv-btn--ghost"
+                    data-ws-hide-in-portal="true"
+                    onClick={() => setShowParts(false)}
+                    aria-label="Hide model parts"
+                    title="Hide parts"
                   >
-                    Show all
+                    <PanelLeftClose size={14} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="dv-btn dv-btn--icon dv-btn--ghost"
-                  onClick={() => setShowParts(false)}
-                  aria-label="Hide model parts"
-                  title="Hide parts"
-                >
-                  <PanelLeftClose size={14} />
-                </button>
+                </div>
               </div>
-            </div>
-            <div className="dv-psd-layers-list">
-              {parts.map((p) => {
-                const isVisible = soloPartId !== null ? soloPartId === p.id : !hiddenPartIds.has(p.id);
-                const isSolo = soloPartId === p.id;
-                return (
-                  <div
-                    key={p.id}
-                    className={`dv-psd-layer-row ${isVisible ? '' : 'is-hidden'} ${isSolo ? 'is-solo' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      className="dv-3d-eye-btn"
-                      onClick={() => togglePartVisible(p.id)}
-                      title={isVisible ? 'Hide part' : 'Show part'}
-                      aria-label={isVisible ? `Hide ${p.name}` : `Show ${p.name}`}
+              <div className="dv-psd-layers-list">
+                {parts.map((p) => {
+                  const isVisible = soloPartId !== null ? soloPartId === p.id : !hiddenPartIds.has(p.id);
+                  const isSolo = soloPartId === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`dv-psd-layer-row ${isVisible ? '' : 'is-hidden'} ${isSolo ? 'is-solo' : ''}`}
                     >
-                      {isVisible ? <Eye size={12} /> : <EyeOff size={12} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="dv-3d-part-name"
-                      onClick={() => setSoloPartId((cur) => (cur === p.id ? null : p.id))}
-                      title={`Click to ${isSolo ? 'exit solo' : 'solo & center'} ${p.name}`}
-                    >
-                      {p.name}
-                    </button>
-                    <span className="dv-psd-layer-op">
-                      {formatNumber(p.count)}
-                      {p.unit}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </aside>
-        )}
+                      <button
+                        type="button"
+                        className="dv-3d-eye-btn"
+                        onClick={() => togglePartVisible(p.id)}
+                        title={isVisible ? 'Hide part' : 'Show part'}
+                        aria-label={isVisible ? `Hide ${p.name}` : `Show ${p.name}`}
+                      >
+                        {isVisible ? <Eye size={12} /> : <EyeOff size={12} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="dv-3d-part-name"
+                        onClick={() => setSoloPartId((cur) => (cur === p.id ? null : p.id))}
+                        title={`Click to ${isSolo ? 'exit solo' : 'solo & center'} ${p.name}`}
+                      >
+                        {p.name}
+                      </button>
+                      <span className="dv-psd-layer-op">
+                        {formatNumber(p.count)}
+                        {p.unit}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </aside>
+          )}
 
         <div className="dv-3d-stage">
           <div className="dv-3d-canvas-host" ref={canvasHostRef} />

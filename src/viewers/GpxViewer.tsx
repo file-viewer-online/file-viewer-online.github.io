@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import { getTabBlob, type ViewerProps } from '../types';
 import { downloadBlob, stripExtension } from '../utils/clipboard';
 import { decodeBuffer } from '../utils/encoding';
@@ -110,6 +111,14 @@ export default function GpxViewer({
   }, [decoded.text]);
 
   const parsed = parsedResult.parsed;
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Tracks',
+    count: parsed ? parsed.tracks.length + parsed.routes.length + parsed.waypoints.length : undefined,
+    available: Boolean(parsed),
+    localOpen: sidebarOpen,
+    setLocalOpen: setSidebarOpen,
+  });
 
   const fitBounds = useCallback(() => {
     if (!parsed?.bounds) return;
@@ -553,8 +562,8 @@ export default function GpxViewer({
           {parsed && (
             <button
               type="button"
-              className={`dv-btn ${sidebarOpen ? 'is-active' : ''}`}
-              onClick={() => setSidebarOpen((v) => !v)}
+              className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+              onClick={slot.toggleSidebar}
             >
               <List size={13} />
               <span>Tracks &amp; Waypoints</span>
@@ -662,102 +671,103 @@ export default function GpxViewer({
         </div>
       ) : (
         <div className="dv-gpx-body">
-          {sidebarOpen && (
-            <aside className="dv-gpx-sidebar" aria-label="GPX tracks and waypoints">
-              <div className="dv-gpx-sidebar-scroll">
-                {(parsed.metadata.name || parsed.metadata.author) && (
-                  <div>
-                    <h4 className="dv-gpx-sec-title">Route Info</h4>
-                    {parsed.metadata.name && (
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>{parsed.metadata.name}</div>
-                    )}
-                    {parsed.metadata.desc && (
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                        {parsed.metadata.desc}
+          {(slot.isPortaled || sidebarOpen) &&
+            slot.renderSidebar(
+              <aside className="dv-gpx-sidebar" aria-label="GPX tracks and waypoints">
+                <div className="dv-gpx-sidebar-scroll">
+                  {(parsed.metadata.name || parsed.metadata.author) && (
+                    <div>
+                      <h4 className="dv-gpx-sec-title">Route Info</h4>
+                      {parsed.metadata.name && (
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{parsed.metadata.name}</div>
+                      )}
+                      {parsed.metadata.desc && (
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                          {parsed.metadata.desc}
+                        </div>
+                      )}
+                      {parsed.metadata.author && (
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                          Author: {parsed.metadata.author}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {parsed.tracks.length > 0 && (
+                    <div>
+                      <h4 className="dv-gpx-sec-title">Tracks ({parsed.tracks.length})</h4>
+                      <div className="dv-gpx-list">
+                        {parsed.tracks.map((trk) => (
+                          <label key={trk.id} className="dv-gpx-series-item">
+                            <input
+                              type="checkbox"
+                              checked={!hiddenSeries.has(trk.id)}
+                              onChange={() => toggleSeries(trk.id)}
+                            />
+                            <span className="dv-gpx-dot" style={{ background: trk.color }} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {trk.name}
+                            </span>
+                            <span className="dv-gpx-series-meta">
+                              {trk.stats.distanceKm.toFixed(1)} km
+                            </span>
+                          </label>
+                        ))}
                       </div>
-                    )}
-                    {parsed.metadata.author && (
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                        Author: {parsed.metadata.author}
+                    </div>
+                  )}
+
+                  {parsed.routes.length > 0 && (
+                    <div>
+                      <h4 className="dv-gpx-sec-title">Routes ({parsed.routes.length})</h4>
+                      <div className="dv-gpx-list">
+                        {parsed.routes.map((rte) => (
+                          <label key={rte.id} className="dv-gpx-series-item">
+                            <input
+                              type="checkbox"
+                              checked={!hiddenSeries.has(rte.id)}
+                              onChange={() => toggleSeries(rte.id)}
+                            />
+                            <span className="dv-gpx-dot" style={{ background: rte.color }} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {rte.name}
+                            </span>
+                            <span className="dv-gpx-series-meta">
+                              {rte.stats.distanceKm.toFixed(1)} km
+                            </span>
+                          </label>
+                        ))}
                       </div>
-                    )}
-                  </div>
-                )}
-
-                {parsed.tracks.length > 0 && (
-                  <div>
-                    <h4 className="dv-gpx-sec-title">Tracks ({parsed.tracks.length})</h4>
-                    <div className="dv-gpx-list">
-                      {parsed.tracks.map((trk) => (
-                        <label key={trk.id} className="dv-gpx-series-item">
-                          <input
-                            type="checkbox"
-                            checked={!hiddenSeries.has(trk.id)}
-                            onChange={() => toggleSeries(trk.id)}
-                          />
-                          <span className="dv-gpx-dot" style={{ background: trk.color }} />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {trk.name}
-                          </span>
-                          <span className="dv-gpx-series-meta">
-                            {trk.stats.distanceKm.toFixed(1)} km
-                          </span>
-                        </label>
-                      ))}
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {parsed.routes.length > 0 && (
-                  <div>
-                    <h4 className="dv-gpx-sec-title">Routes ({parsed.routes.length})</h4>
-                    <div className="dv-gpx-list">
-                      {parsed.routes.map((rte) => (
-                        <label key={rte.id} className="dv-gpx-series-item">
-                          <input
-                            type="checkbox"
-                            checked={!hiddenSeries.has(rte.id)}
-                            onChange={() => toggleSeries(rte.id)}
-                          />
-                          <span className="dv-gpx-dot" style={{ background: rte.color }} />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {rte.name}
-                          </span>
-                          <span className="dv-gpx-series-meta">
-                            {rte.stats.distanceKm.toFixed(1)} km
-                          </span>
-                        </label>
-                      ))}
+                  {parsed.waypoints.length > 0 && (
+                    <div>
+                      <h4 className="dv-gpx-sec-title">Waypoints ({parsed.waypoints.length})</h4>
+                      <div className="dv-gpx-list">
+                        {parsed.waypoints.map((wpt, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            className="dv-gpx-wpt-btn"
+                            onClick={() => focusWaypoint(wpt)}
+                          >
+                            <MapPin size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {wpt.name}
+                            </span>
+                            {wpt.ele !== null && (
+                              <span className="dv-gpx-series-meta">{Math.round(wpt.ele)} m</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
-
-                {parsed.waypoints.length > 0 && (
-                  <div>
-                    <h4 className="dv-gpx-sec-title">Waypoints ({parsed.waypoints.length})</h4>
-                    <div className="dv-gpx-list">
-                      {parsed.waypoints.map((wpt, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          className="dv-gpx-wpt-btn"
-                          onClick={() => focusWaypoint(wpt)}
-                        >
-                          <MapPin size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {wpt.name}
-                          </span>
-                          {wpt.ele !== null && (
-                            <span className="dv-gpx-series-meta">{Math.round(wpt.ele)} m</span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </aside>
-          )}
+                  )}
+                </div>
+              </aside>
+            )}
 
           <div className="dv-gpx-viewport">
             <div className="dv-gpx-map-stage" ref={stageRef}>

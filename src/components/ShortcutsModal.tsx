@@ -14,8 +14,10 @@ const SHORTCUT_GROUPS: Array<{
   {
     title: 'Global & Navigation',
     items: [
-      { label: 'Command palette & extra samples', keys: ['⌘ / Ctrl', 'K'] },
+      { label: 'Command palette & workspace quick-open', keys: ['⌘ / Ctrl', 'K'] },
       { label: 'Open local files', keys: ['⌘ / Ctrl', 'O'] },
+      { label: 'Open local folder tree', keys: ['⌘ / Ctrl', 'Shift+O'] },
+      { label: 'Toggle folder sidebar', keys: ['⌘ / Ctrl', 'B'] },
       { label: 'Paste text or file from clipboard', keys: ['⌘ / Ctrl', 'V'] },
       { label: 'Focus search in active viewer', keys: ['/'] },
       { label: 'Jump to next / previous match', keys: ['Enter', 'Shift+Enter'] },

@@ -1,4 +1,4 @@
-import { Command, FilePlus2, Moon, PanelTopClose, Plus, Sun, X } from 'lucide-react';
+import { Command, FilePlus2, FolderOpen, Moon, PanelTopClose, Plus, Sun, X } from 'lucide-react';
 import type { OpenFileTab, ThemeMode } from '../types';
 import { FormatBadge } from './FormatBadge';
 
@@ -6,9 +6,14 @@ interface TopBarProps {
   tabs: OpenFileTab[];
   activeTabId: string | null;
   theme: ThemeMode;
+  hasWorkspace: boolean;
+  workspaceSidebarOpen: boolean;
   onSelectTab: (id: string | null) => void;
+  onPinTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onOpenPicker: () => void;
+  onOpenFolder: () => void;
+  onToggleWorkspaceSidebar: () => void;
   onOpenPalette: () => void;
   onToggleTheme: () => void;
   onHideHeader?: () => void;
@@ -18,9 +23,14 @@ export function TopBar({
   tabs,
   activeTabId,
   theme,
+  hasWorkspace,
+  workspaceSidebarOpen,
   onSelectTab,
+  onPinTab,
   onCloseTab,
   onOpenPicker,
+  onOpenFolder,
+  onToggleWorkspaceSidebar,
   onOpenPalette,
   onToggleTheme,
   onHideHeader,
@@ -70,8 +80,11 @@ export function TopBar({
                     role="tab"
                     tabIndex={0}
                     aria-selected={isActive}
-                    className={`dv-tab ${isActive ? 'is-active' : ''}`}
+                    className={`dv-tab ${isActive ? 'is-active' : ''} ${tab.isPreview ? 'is-preview' : ''}`}
                     onClick={() => onSelectTab(tab.id)}
+                    onDoubleClick={() => {
+                      if (tab.isPreview) onPinTab(tab.id);
+                    }}
                     onAuxClick={(e) => {
                       if (e.button === 1) {
                         e.preventDefault();
@@ -84,7 +97,11 @@ export function TopBar({
                         onSelectTab(tab.id);
                       }
                     }}
-                    title={`${tab.name} (middle-click to close)`}
+                    title={
+                      tab.isPreview
+                        ? `${tab.name} — Preview tab (double-click to pin, middle-click to close)`
+                        : `${tab.name} (middle-click to close)`
+                    }
                   >
                     <FormatBadge kind={tab.kind} />
                     <span className="dv-tab-name">{tab.name}</span>
@@ -127,6 +144,21 @@ export function TopBar({
         >
           <Command size={13} />
           <span className="dv-btn-label-hide-sm">⌘K</span>
+        </button>
+
+        <button
+          type="button"
+          className={`dv-btn dv-btn--icon ${hasWorkspace && workspaceSidebarOpen ? 'is-active' : 'dv-btn--ghost'}`}
+          onClick={hasWorkspace ? onToggleWorkspaceSidebar : onOpenFolder}
+          title={
+            hasWorkspace
+              ? 'Toggle folder sidebar (Ctrl/Cmd + B)'
+              : 'Open local folder (Ctrl/Cmd + Shift + O)'
+          }
+          aria-label={hasWorkspace ? 'Toggle folder sidebar' : 'Open folder'}
+          aria-expanded={hasWorkspace ? workspaceSidebarOpen : undefined}
+        >
+          <FolderOpen size={15} />
         </button>
 
         <button

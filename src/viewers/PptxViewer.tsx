@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TocSidebar } from '../components/TocSidebar';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { TocHeading, ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/domSearch';
@@ -157,6 +158,14 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
       })),
     [slides]
   );
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Slides',
+    count: outlineHeadings.length,
+    available: outlineHeadings.length > 0,
+    localOpen: showOutline,
+    setLocalOpen: setShowOutline,
+  });
 
   const stepMatch = (delta: 1 | -1) => {
     if (matchCount === 0) return;
@@ -313,8 +322,8 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
           {slides.length > 0 && (
             <button
               type="button"
-              className={`dv-btn ${showOutline ? 'is-active' : ''}`}
-              onClick={() => setShowOutline((v) => !v)}
+              className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+              onClick={slot.toggleSidebar}
             >
               <List size={13} />
               <span>Slides ({slides.length})</span>
@@ -513,9 +522,10 @@ export default function PptxViewer({ tab, onNotify, searchInputRef }: ViewerProp
             headings={outlineHeadings}
             activeId={activeSlideId}
             onSelect={handleSelectSlide}
-            open={showOutline}
-            onToggle={() => setShowOutline((v) => !v)}
+            open={slot.isPortaled ? true : showOutline}
+            onToggle={slot.isPortaled ? undefined : () => setShowOutline((v) => !v)}
             title="Slides"
+            portalHost={slot.portalHost}
           />
         )}
 

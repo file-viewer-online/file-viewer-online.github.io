@@ -106,6 +106,10 @@
   font-weight: 500;
 }
 
+.dv-tab.is-preview .dv-tab-name {
+  font-style: italic;
+}
+
 .dv-tab-close {
   width: 18px;
   height: 18px;

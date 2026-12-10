@@ -17,6 +17,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { ViewerProps } from '../types';
 import { getTabArrayBuffer, getTabBlob } from '../types';
 import { downloadBlob, stripExtension } from '../utils/clipboard';
@@ -189,6 +190,14 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
   const [showLayers, setShowLayers] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > 900 : true
   );
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Layers',
+    count: layers.length,
+    available: layers.length > 0,
+    localOpen: showLayers,
+    setLocalOpen: setShowLayers,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [zoomMode, setZoomMode] = useState<'fit' | 'custom'>('fit');
@@ -491,8 +500,8 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
           {layers.length > 0 && (
             <button
               type="button"
-              className={`dv-btn ${showLayers ? 'is-active' : ''}`}
-              onClick={() => setShowLayers((v) => !v)}
+              className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+              onClick={slot.toggleSidebar}
             >
               <Layers size={13} />
               <span>Layers ({layers.length})</span>
@@ -605,7 +614,7 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
       )}
 
       <div className="dv-psd-layout">
-        {!showLayers && layers.length > 0 && (
+        {!slot.isPortaled && !showLayers && layers.length > 0 && (
           <button
             type="button"
             className="dv-sidebar-edge-btn is-left"
@@ -616,129 +625,131 @@ export default function PsdViewer({ tab, onNotify }: ViewerProps) {
             <PanelLeftOpen size={15} />
           </button>
         )}
-        {showLayers && layers.length > 0 && (
-          <aside className="dv-psd-sidebar" aria-label="Photoshop layers">
-            <div className="dv-psd-sidebar-head">
-              <div className="dv-sidebar-head-row" style={{ marginBottom: 0 }}>
-                <div className="dv-toc-title" style={{ margin: 0 }}>
-                  Layers ({layers.length})
-                </div>
-                <button
-                  type="button"
-                  className="dv-btn dv-btn--icon dv-btn--ghost"
-                  onClick={() => setShowLayers(false)}
-                  aria-label="Hide Photoshop layers"
-                  title="Hide layers"
-                >
-                  <PanelLeftClose size={14} />
-                </button>
-              </div>
-              <div className="dv-psd-search">
-                <Search size={12} />
-                <input
-                  type="text"
-                  placeholder="Filter layers…"
-                  value={layerQuery}
-                  onChange={(e) => setLayerQuery(e.target.value)}
-                  aria-label="Filter Photoshop layers"
-                />
-                {layerQuery && (
+        {(slot.isPortaled || showLayers) && layers.length > 0 &&
+          slot.renderSidebar(
+            <aside className="dv-psd-sidebar" aria-label="Photoshop layers">
+              <div className="dv-psd-sidebar-head">
+                <div className="dv-sidebar-head-row" style={{ marginBottom: 0 }}>
+                  <div className="dv-toc-title" style={{ margin: 0 }}>
+                    Layers ({layers.length})
+                  </div>
                   <button
                     type="button"
-                    className="dv-search-clear"
-                    onClick={() => setLayerQuery('')}
-                    aria-label="Clear layer filter"
+                    className="dv-btn dv-btn--icon dv-btn--ghost"
+                    data-ws-hide-in-portal="true"
+                    onClick={() => setShowLayers(false)}
+                    aria-label="Hide Photoshop layers"
+                    title="Hide layers"
                   >
-                    <X size={11} />
+                    <PanelLeftClose size={14} />
                   </button>
-                )}
-              </div>
-            </div>
-
-            <div className="dv-psd-layers-list">
-              {filteredLayers.map((layer) => {
-                const isHidden =
-                  soloId !== null ? soloId !== layer.id : hiddenIds.has(layer.id);
-                const isSolo = soloId === layer.id;
-                const isSelected = selectedLayerId === layer.id;
-
-                return (
-                  <div
-                    key={layer.id}
-                    className={`dv-psd-layer-row ${isHidden ? 'is-hidden' : ''} ${
-                      isSelected ? 'is-selected' : ''
-                    }`}
-                    style={{ paddingLeft: 8 + layer.depth * 14 }}
-                    onMouseEnter={() => setHoveredLayerId(layer.id)}
-                    onMouseLeave={() => setHoveredLayerId(null)}
-                    onClick={() =>
-                      setSelectedLayerId((cur) => (cur === layer.id ? null : layer.id))
-                    }
-                    title={`${layer.name} · ${layer.width}×${layer.height} @ (${layer.left},${layer.top}) · ${layer.blendMode} ${layer.opacityPct}%`}
-                  >
+                </div>
+                <div className="dv-psd-search">
+                  <Search size={12} />
+                  <input
+                    type="text"
+                    placeholder="Filter layers…"
+                    value={layerQuery}
+                    onChange={(e) => setLayerQuery(e.target.value)}
+                    aria-label="Filter Photoshop layers"
+                  />
+                  {layerQuery && (
                     <button
                       type="button"
-                      className="dv-psd-eye-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleLayerVisibility(layer.id);
-                      }}
-                      title={isHidden ? 'Show layer' : 'Hide layer'}
-                      aria-label={isHidden ? `Show ${layer.name}` : `Hide ${layer.name}`}
+                      className="dv-search-clear"
+                      onClick={() => setLayerQuery('')}
+                      aria-label="Clear layer filter"
                     >
-                      {isHidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                      <X size={11} />
                     </button>
+                  )}
+                </div>
+              </div>
 
-                    {layer.isGroup && (
-                      <span className="dv-psd-layer-icon">
-                        <Folder size={12} />
-                      </span>
-                    )}
+              <div className="dv-psd-layers-list">
+                {filteredLayers.map((layer) => {
+                  const isHidden =
+                    soloId !== null ? soloId !== layer.id : hiddenIds.has(layer.id);
+                  const isSolo = soloId === layer.id;
+                  const isSelected = selectedLayerId === layer.id;
 
-                    <div className="dv-psd-layer-info">
-                      <span className="dv-psd-layer-name">{layer.name}</span>
-                      {(layer.opacityPct < 100 || layer.blendMode !== 'normal' || layer.width > 0) && (
-                        <span className="dv-psd-layer-sub">
-                          {layer.blendMode !== 'normal' ? `${layer.blendMode} · ` : ''}
-                          {layer.opacityPct < 100 ? `${layer.opacityPct}% · ` : ''}
-                          {layer.width > 0 ? `${layer.width}×${layer.height}` : ''}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="dv-psd-layer-actions">
+                  return (
+                    <div
+                      key={layer.id}
+                      className={`dv-psd-layer-row ${isHidden ? 'is-hidden' : ''} ${
+                        isSelected ? 'is-selected' : ''
+                      }`}
+                      style={{ paddingLeft: 8 + layer.depth * 14 }}
+                      onMouseEnter={() => setHoveredLayerId(layer.id)}
+                      onMouseLeave={() => setHoveredLayerId(null)}
+                      onClick={() =>
+                        setSelectedLayerId((cur) => (cur === layer.id ? null : layer.id))
+                      }
+                      title={`${layer.name} · ${layer.width}×${layer.height} @ (${layer.left},${layer.top}) · ${layer.blendMode} ${layer.opacityPct}%`}
+                    >
                       <button
                         type="button"
-                        className={`dv-psd-mini-btn ${isSolo ? 'is-active' : ''}`}
+                        className="dv-psd-eye-btn"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSoloId((cur) => (cur === layer.id ? null : layer.id));
+                          toggleLayerVisibility(layer.id);
                         }}
-                        title={isSolo ? 'Exit solo' : 'Solo layer'}
+                        title={isHidden ? 'Show layer' : 'Hide layer'}
+                        aria-label={isHidden ? `Show ${layer.name}` : `Hide ${layer.name}`}
                       >
-                        S
+                        {isHidden ? <EyeOff size={12} /> : <Eye size={12} />}
                       </button>
-                      {!layer.isGroup && layer.width > 0 && (
+
+                      {layer.isGroup && (
+                        <span className="dv-psd-layer-icon">
+                          <Folder size={12} />
+                        </span>
+                      )}
+
+                      <div className="dv-psd-layer-info">
+                        <span className="dv-psd-layer-name">{layer.name}</span>
+                        {(layer.opacityPct < 100 || layer.blendMode !== 'normal' || layer.width > 0) && (
+                          <span className="dv-psd-layer-sub">
+                            {layer.blendMode !== 'normal' ? `${layer.blendMode} · ` : ''}
+                            {layer.opacityPct < 100 ? `${layer.opacityPct}% · ` : ''}
+                            {layer.width > 0 ? `${layer.width}×${layer.height}` : ''}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="dv-psd-layer-actions">
                         <button
                           type="button"
-                          className="dv-psd-mini-btn"
+                          className={`dv-psd-mini-btn ${isSolo ? 'is-active' : ''}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            void handleExportLayerPng(layer);
+                            setSoloId((cur) => (cur === layer.id ? null : layer.id));
                           }}
-                          title={`Export "${layer.name}" as PNG`}
-                          aria-label={`Export ${layer.name} PNG`}
+                          title={isSolo ? 'Exit solo' : 'Solo layer'}
                         >
-                          <Download size={11} />
+                          S
                         </button>
-                      )}
+                        {!layer.isGroup && layer.width > 0 && (
+                          <button
+                            type="button"
+                            className="dv-psd-mini-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleExportLayerPng(layer);
+                            }}
+                            title={`Export "${layer.name}" as PNG`}
+                            aria-label={`Export ${layer.name} PNG`}
+                          >
+                            <Download size={11} />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          </aside>
-        )}
+                  );
+                })}
+              </div>
+            </aside>
+          )}
 
         <div
           ref={stageRef}

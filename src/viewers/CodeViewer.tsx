@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob } from '../utils/clipboard';
 import {
@@ -479,6 +480,14 @@ export default function CodeViewer({
   const showSourcePane = !isHtml || viewMode === 'source' || viewMode === 'split';
   const showPreviewPane = isHtml && (viewMode === 'preview' || viewMode === 'split');
 
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Symbols',
+    count: symbols.length,
+    available: showSourcePane && symbols.length > 0,
+    localOpen: showOutline,
+    setLocalOpen: setShowOutline,
+  });
+
   return (
     <div className="dv-code-wrap">
       <div className="dv-toolbar">
@@ -550,8 +559,8 @@ export default function CodeViewer({
               {symbols.length > 0 && (
                 <button
                   type="button"
-                  className={`dv-btn ${showOutline ? 'is-active' : ''}`}
-                  onClick={() => setShowOutline((v) => !v)}
+                  className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+                  onClick={slot.toggleSidebar}
                   title="Toggle code symbol outline"
                 >
                   <ListTree size={13} />
@@ -730,7 +739,7 @@ export default function CodeViewer({
       </div>
 
       <div className="dv-code-main">
-        {showSourcePane && !showOutline && symbols.length > 0 && (
+        {!slot.isPortaled && showSourcePane && !showOutline && symbols.length > 0 && (
           <button
             type="button"
             className="dv-sidebar-edge-btn is-left"
@@ -741,41 +750,42 @@ export default function CodeViewer({
             <PanelLeftOpen size={15} />
           </button>
         )}
-        {showSourcePane && showOutline && symbols.length > 0 && (
-          <aside className="dv-code-outline" aria-label="Symbol outline">
-            <div className="dv-sidebar-head-row">
-              <div className="dv-toc-title">Symbols ({symbols.length})</div>
-              <button
-                type="button"
-                className="dv-btn dv-btn--icon dv-btn--ghost"
-                onClick={() => setShowOutline(false)}
-                aria-label="Hide symbol outline"
-                title="Hide symbols"
-              >
-                <PanelLeftClose size={14} />
-              </button>
-            </div>
-            <div className="dv-psd-layers-list">
-              {symbols.map((sym, idx) => (
+        {showSourcePane && (slot.isPortaled || showOutline) && symbols.length > 0 &&
+          slot.renderSidebar(
+            <aside className="dv-code-outline" aria-label="Symbol outline">
+              <div className="dv-sidebar-head-row" data-ws-hide-in-portal="true">
+                <div className="dv-toc-title">Symbols ({symbols.length})</div>
                 <button
-                  key={`${sym.line}-${idx}`}
                   type="button"
-                  className={`dv-toc-link dv-code-sym-row ${
-                    selectedRange && sym.line >= selectedRange.start && sym.line <= selectedRange.end
-                      ? 'is-active'
-                      : ''
-                  }`}
-                  onClick={() => jumpToLine(sym.line)}
-                  title={`${sym.label} (line ${sym.line + 1})`}
+                  className="dv-btn dv-btn--icon dv-btn--ghost"
+                  onClick={() => setShowOutline(false)}
+                  aria-label="Hide symbol outline"
+                  title="Hide symbols"
                 >
-                  <span className={`dv-code-sym-kind is-${sym.kind}`}>{sym.kind}</span>
-                  <span className="dv-sql-table-name">{sym.label}</span>
-                  <span className="dv-sql-table-cnt">:{sym.line + 1}</span>
+                  <PanelLeftClose size={14} />
                 </button>
-              ))}
-            </div>
-          </aside>
-        )}
+              </div>
+              <div className="dv-psd-layers-list">
+                {symbols.map((sym, idx) => (
+                  <button
+                    key={`${sym.line}-${idx}`}
+                    type="button"
+                    className={`dv-toc-link dv-code-sym-row ${
+                      selectedRange && sym.line >= selectedRange.start && sym.line <= selectedRange.end
+                        ? 'is-active'
+                        : ''
+                    }`}
+                    onClick={() => jumpToLine(sym.line)}
+                    title={`${sym.label} (line ${sym.line + 1})`}
+                  >
+                    <span className={`dv-code-sym-kind is-${sym.kind}`}>{sym.kind}</span>
+                    <span className="dv-sql-table-name">{sym.label}</span>
+                    <span className="dv-sql-table-cnt">:{sym.line + 1}</span>
+                  </button>
+                ))}
+              </div>
+            </aside>
+          )}
 
         <div className={`dv-code-split ${viewMode === 'split' ? 'is-split' : ''}`}>
           {showSourcePane && (

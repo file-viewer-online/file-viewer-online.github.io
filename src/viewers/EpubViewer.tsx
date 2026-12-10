@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { ViewerProps } from '../types';
 import { getTabArrayBuffer } from '../types';
 import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/domSearch';
@@ -233,6 +234,14 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
   const [query, setQuery] = useState('');
   const [matchCount, setMatchCount] = useState(0);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Chapters',
+    count: book?.toc.length,
+    available: Boolean(book && book.toc.length > 0),
+    localOpen: showToc,
+    setLocalOpen: setShowToc,
+  });
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
 
   const proseRef = useRef<HTMLElement>(null);
@@ -671,11 +680,11 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
             <>
               <button
                 type="button"
-                className={`dv-btn ${showToc ? 'is-active' : ''}`}
-                onClick={() => setShowToc((v) => !v)}
+                className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+                onClick={slot.toggleSidebar}
                 title="Table of contents"
                 aria-label="Toggle table of contents"
-                aria-expanded={showToc}
+                aria-expanded={slot.effectiveOpen}
               >
                 <List size={14} />
                 <span className="dv-btn-label-hide-sm">Contents</span>
@@ -950,7 +959,7 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
       )}
 
       <div className="dv-doc-layout dv-ebook-layout">
-        {!showToc && book && book.toc.length > 0 && (
+        {!slot.isPortaled && !showToc && book && book.toc.length > 0 && (
           <button
             type="button"
             className="dv-sidebar-edge-btn is-left"
@@ -961,60 +970,65 @@ export default function EpubViewer({ tab, searchInputRef }: ViewerProps) {
             <PanelLeftOpen size={15} />
           </button>
         )}
-        {showToc && book && book.toc.length > 0 && (
+        {(slot.isPortaled || showToc) && book && book.toc.length > 0 && (
           <>
-            <div
-              className="dv-ebook-toc-backdrop"
-              onClick={() => setShowToc(false)}
-              aria-hidden="true"
-            />
-            <aside className="dv-ebook-toc" aria-label="Book contents">
-              <div className="dv-ebook-toc-head">
-                <div className="dv-ebook-toc-meta">
-                  <span className="dv-ebook-toc-book" title={book.title}>
-                    {book.title}
-                  </span>
-                  {book.creator && (
-                    <span className="dv-ebook-toc-author" title={book.creator}>
-                      {book.creator}
+            {!slot.isPortaled && (
+              <div
+                className="dv-ebook-toc-backdrop"
+                onClick={() => setShowToc(false)}
+                aria-hidden="true"
+              />
+            )}
+            {slot.renderSidebar(
+              <aside className="dv-ebook-toc" aria-label="Book contents">
+                <div className="dv-ebook-toc-head">
+                  <div className="dv-ebook-toc-meta">
+                    <span className="dv-ebook-toc-book" title={book.title}>
+                      {book.title}
                     </span>
-                  )}
+                    {book.creator && (
+                      <span className="dv-ebook-toc-author" title={book.creator}>
+                        {book.creator}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="dv-btn dv-btn--icon dv-btn--ghost"
+                    data-ws-hide-in-portal="true"
+                    aria-label="Hide contents"
+                    title="Hide contents"
+                    onClick={() => setShowToc(false)}
+                  >
+                    <PanelLeftClose size={14} />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="dv-btn dv-btn--icon dv-btn--ghost"
-                  aria-label="Hide contents"
-                  title="Hide contents"
-                  onClick={() => setShowToc(false)}
-                >
-                  <PanelLeftClose size={14} />
-                </button>
-              </div>
-              <nav className="dv-ebook-toc-scroll">
-                <ul className="dv-toc-list">
-                  {book.toc.map((item) => {
-                    const displayLabel =
-                      /^Section \d+$/.test(item.label) && chapterTitles[item.chapterIdx]
-                        ? chapterTitles[item.chapterIdx]
-                        : item.label;
-                    return (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          className={`dv-toc-link ${item.depth >= 2 ? `dv-toc-link--d${Math.min(4, item.depth)}` : ''} ${
-                            activeTocId === item.id ? 'is-active' : ''
-                          }`}
-                          title={displayLabel}
-                          onClick={() => void jumpToChapter(item.chapterIdx, item.fragment)}
-                        >
-                          {displayLabel}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </nav>
-            </aside>
+                <nav className="dv-ebook-toc-scroll">
+                  <ul className="dv-toc-list">
+                    {book.toc.map((item) => {
+                      const displayLabel =
+                        /^Section \d+$/.test(item.label) && chapterTitles[item.chapterIdx]
+                          ? chapterTitles[item.chapterIdx]
+                          : item.label;
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            className={`dv-toc-link ${item.depth >= 2 ? `dv-toc-link--d${Math.min(4, item.depth)}` : ''} ${
+                              activeTocId === item.id ? 'is-active' : ''
+                            }`}
+                            title={displayLabel}
+                            onClick={() => void jumpToChapter(item.chapterIdx, item.fragment)}
+                          >
+                            {displayLabel}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </nav>
+              </aside>
+            )}
           </>
         )}
 

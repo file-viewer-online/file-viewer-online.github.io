@@ -2,6 +2,7 @@ import '../styles/viewer-chrome.css';
 import {
   FilePlus2,
   FileText,
+  FolderOpen,
   Keyboard,
   Link2,
   Moon,
@@ -13,6 +14,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileKind, OpenFileTab, ThemeMode } from '../types';
 import { FORMAT_META, SWITCHABLE_TEXT_KINDS } from '../utils/fileDetect';
+import type { WorkspaceFileEntry, WorkspaceFolder } from '../utils/folderWorkspace';
 import { SAMPLE_SPECS } from '../utils/sampleSpecs';
 
 interface CommandItem {
@@ -20,7 +22,7 @@ interface CommandItem {
   label: string;
   hint?: string;
   keywords: string;
-  icon: 'tab' | 'open' | 'url' | 'sample' | 'theme' | 'keys' | 'close';
+  icon: 'tab' | 'open' | 'folder' | 'url' | 'sample' | 'theme' | 'keys' | 'close';
   run: () => void;
 }
 
@@ -31,11 +33,15 @@ interface CommandPaletteProps {
   activeTab: OpenFileTab | null;
   theme: ThemeMode;
   headerHidden?: boolean;
+  workspace?: WorkspaceFolder | null;
   onClose: () => void;
   onSelectTab: (id: string | null) => void;
   onCloseTab: (id: string) => void;
   onCloseAllTabs: () => void;
   onOpenPicker: () => void;
+  onOpenFolder?: () => void;
+  onCloseFolder?: () => void;
+  onSelectWorkspaceFile?: (entry: WorkspaceFileEntry, pin: boolean) => void;
   onOpenUrl: (url: string) => void;
   onLoadSample: (id: string) => void;
   onChangeKind: (id: string, kind: FileKind) => void;
@@ -51,11 +57,15 @@ export function CommandPalette({
   activeTab,
   theme,
   headerHidden = false,
+  workspace = null,
   onClose,
   onSelectTab,
   onCloseTab,
   onCloseAllTabs,
   onOpenPicker,
+  onOpenFolder,
+  onCloseFolder,
+  onSelectWorkspaceFile,
   onOpenUrl,
   onLoadSample,
   onChangeKind,
@@ -114,6 +124,33 @@ export function CommandPalette({
         onOpenPicker();
       },
     });
+
+    if (onOpenFolder) {
+      list.push({
+        id: 'open-folder',
+        label: workspace ? 'Open another folder…' : 'Open local folder…',
+        hint: '⌘⇧O',
+        keywords: 'open folder directory tree workspace browse',
+        icon: 'folder',
+        run: () => {
+          onClose();
+          onOpenFolder();
+        },
+      });
+    }
+
+    if (workspace && onCloseFolder) {
+      list.push({
+        id: 'close-folder',
+        label: `Close folder (${workspace.rootName})`,
+        keywords: `close folder directory workspace ${workspace.rootName}`,
+        icon: 'close',
+        run: () => {
+          onCloseFolder();
+          onClose();
+        },
+      });
+    }
 
     list.push({
       id: 'open-url',
@@ -227,9 +264,12 @@ export function CommandPalette({
     activeTab,
     theme,
     headerHidden,
+    workspace,
     onSelectTab,
     onClose,
     onOpenPicker,
+    onOpenFolder,
+    onCloseFolder,
     onChangeKind,
     onCloseTab,
     onCloseAllTabs,
@@ -243,11 +283,35 @@ export function CommandPalette({
     const q = query.trim().toLowerCase();
     if (!q) return commands;
     const terms = q.split(/\s+/);
-    return commands.filter((item) => {
+    const matchedCmds = commands.filter((item) => {
       const hay = `${item.label} ${item.keywords}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     });
-  }, [commands, query]);
+
+    if (!workspace || !onSelectWorkspaceFile) {
+      return matchedCmds;
+    }
+
+    const fileMatches: CommandItem[] = [];
+    for (const entry of workspace.entries) {
+      if (terms.every((t) => entry.lowerPath.includes(t))) {
+        fileMatches.push({
+          id: `ws-${entry.path}`,
+          label: entry.path,
+          hint: FORMAT_META[entry.inferredKind].shortLabel,
+          keywords: entry.lowerPath,
+          icon: 'tab',
+          run: () => {
+            onSelectWorkspaceFile(entry, true);
+            onClose();
+          },
+        });
+        if (fileMatches.length >= 25) break;
+      }
+    }
+
+    return [...fileMatches, ...matchedCmds];
+  }, [commands, query, workspace, onSelectWorkspaceFile, onClose]);
 
   if (!open) return null;
 
@@ -257,6 +321,8 @@ export function CommandPalette({
     switch (icon) {
       case 'open':
         return <FilePlus2 size={14} />;
+      case 'folder':
+        return <FolderOpen size={14} />;
       case 'url':
         return <Link2 size={14} />;
       case 'sample':

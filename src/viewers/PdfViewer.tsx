@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { ViewerProps } from '../types';
 import { getTabBlob } from '../types';
 import { downloadBlob } from '../utils/clipboard';
@@ -690,6 +691,14 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
 
   const hasSidebarContent = outline.length > 0 || numPages > 1;
 
+  const slot = useWorkspaceSidebarSlot({
+    label: outline.length > 0 ? 'Contents' : 'Pages',
+    count: numPages,
+    available: renderMode === 'canvas' && hasSidebarContent,
+    localOpen: sidebarOpen,
+    setLocalOpen: setSidebarOpen,
+  });
+
   const toggleOutlineCollapse = (id: string) => {
     setCollapsedIds((prev) => {
       const next = new Set(prev);
@@ -807,11 +816,11 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
                 <>
                   <button
                     type="button"
-                    className={`dv-btn ${sidebarOpen ? 'is-active' : ''}`}
-                    onClick={() => setSidebarOpen((v) => !v)}
+                    className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+                    onClick={slot.toggleSidebar}
                     title={outline.length > 0 ? 'Document contents & pages' : 'Page thumbnails'}
                     aria-label="Toggle PDF contents sidebar"
-                    aria-expanded={sidebarOpen}
+                    aria-expanded={slot.effectiveOpen}
                   >
                     <List size={14} />
                     <span className="dv-btn-label-hide-sm">
@@ -978,7 +987,7 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
         </div>
       ) : (
         <div className="dv-pdf-body">
-          {!sidebarOpen && hasSidebarContent && (
+          {!slot.isPortaled && !sidebarOpen && hasSidebarContent && (
             <button
               type="button"
               className="dv-sidebar-edge-btn is-left"
@@ -989,72 +998,77 @@ export default function PdfViewer({ tab, onNotify }: ViewerProps) {
               <PanelLeftOpen size={15} />
             </button>
           )}
-          {sidebarOpen && hasSidebarContent && (
+          {(slot.isPortaled || sidebarOpen) && hasSidebarContent && (
             <>
-              <div
-                className="dv-pdf-sidebar-backdrop"
-                onClick={() => setSidebarOpen(false)}
-                aria-hidden="true"
-              />
-              <aside className="dv-pdf-sidebar" aria-label="PDF navigation">
-                <div className="dv-pdf-sidebar-head">
-                  {outline.length > 0 ? (
-                    <div className="dv-segmented" role="tablist" aria-label="Navigation view">
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={sidebarTab === 'outline'}
-                        className={`dv-segmented-btn ${sidebarTab === 'outline' ? 'is-active' : ''}`}
-                        onClick={() => setSidebarTab('outline')}
-                      >
-                        Outline
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={sidebarTab === 'pages'}
-                        className={`dv-segmented-btn ${sidebarTab === 'pages' ? 'is-active' : ''}`}
-                        onClick={() => setSidebarTab('pages')}
-                      >
-                        Pages
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="dv-pdf-sidebar-title">Pages ({formatNumber(numPages)})</span>
-                  )}
+              {!slot.isPortaled && (
+                <div
+                  className="dv-pdf-sidebar-backdrop"
+                  onClick={() => setSidebarOpen(false)}
+                  aria-hidden="true"
+                />
+              )}
+              {slot.renderSidebar(
+                <aside className="dv-pdf-sidebar" aria-label="PDF navigation">
+                  <div className="dv-pdf-sidebar-head">
+                    {outline.length > 0 ? (
+                      <div className="dv-segmented" role="tablist" aria-label="Navigation view">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={sidebarTab === 'outline'}
+                          className={`dv-segmented-btn ${sidebarTab === 'outline' ? 'is-active' : ''}`}
+                          onClick={() => setSidebarTab('outline')}
+                        >
+                          Outline
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={sidebarTab === 'pages'}
+                          className={`dv-segmented-btn ${sidebarTab === 'pages' ? 'is-active' : ''}`}
+                          onClick={() => setSidebarTab('pages')}
+                        >
+                          Pages
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="dv-pdf-sidebar-title">Pages ({formatNumber(numPages)})</span>
+                    )}
 
-                  <button
-                    type="button"
-                    className="dv-btn dv-btn--icon dv-btn--ghost"
-                    aria-label="Hide contents"
-                    title="Hide contents"
-                    onClick={() => setSidebarOpen(false)}
-                  >
-                    <PanelLeftClose size={14} />
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      className="dv-btn dv-btn--icon dv-btn--ghost"
+                      data-ws-hide-in-portal="true"
+                      aria-label="Hide contents"
+                      title="Hide contents"
+                      onClick={() => setSidebarOpen(false)}
+                    >
+                      <PanelLeftClose size={14} />
+                    </button>
+                  </div>
 
-                <div className="dv-pdf-sidebar-scroll" ref={setSidebarScrollEl}>
-                  {sidebarTab === 'outline' && outline.length > 0 ? (
-                    renderOutlineItems(outline, 0)
-                  ) : (
-                    <div className="dv-pdf-thumb-grid">
-                      {pdfDoc &&
-                        pageNumbers.map((pg) => (
-                          <PdfThumb
-                            key={`thumb-${tab.id}-${pg}`}
-                            pdf={pdfDoc}
-                            pageNumber={pg}
-                            active={pg === currentPage}
-                            defaultRatio={defaultRatio}
-                            scrollRoot={sidebarScrollEl}
-                            onSelect={handleSelectNavPage}
-                          />
-                        ))}
-                    </div>
-                  )}
-                </div>
-              </aside>
+                  <div className="dv-pdf-sidebar-scroll" ref={setSidebarScrollEl}>
+                    {sidebarTab === 'outline' && outline.length > 0 ? (
+                      renderOutlineItems(outline, 0)
+                    ) : (
+                      <div className="dv-pdf-thumb-grid">
+                        {pdfDoc &&
+                          pageNumbers.map((pg) => (
+                            <PdfThumb
+                              key={`thumb-${tab.id}-${pg}`}
+                              pdf={pdfDoc}
+                              pageNumber={pg}
+                              active={pg === currentPage}
+                              defaultRatio={defaultRatio}
+                              scrollRoot={sidebarScrollEl}
+                              onSelect={handleSelectNavPage}
+                            />
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                </aside>
+              )}
             </>
           )}
 

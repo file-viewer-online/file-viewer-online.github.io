@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TocSidebar } from '../components/TocSidebar';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { TocHeading, ViewerProps } from '../types';
 import { copyToClipboard } from '../utils/clipboard';
 import {
@@ -54,6 +55,14 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
     () => (isLegacyDoc ? 'doc' : detectRichDocFormat(tab.buffer, tab.name)),
     [isLegacyDoc, tab.buffer, tab.name]
   );
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Outline',
+    count: headings.length,
+    available: !isLegacyDoc && mode === 'reader' && headings.length > 0,
+    localOpen: showToc,
+    setLocalOpen: setShowToc,
+  });
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 900px)');
@@ -255,8 +264,8 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
           {!isLegacyDoc && mode === 'reader' && headings.length > 0 && (
             <button
               type="button"
-              className={`dv-btn ${showToc ? 'is-active' : ''}`}
-              onClick={() => setShowToc((v) => !v)}
+              className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+              onClick={slot.toggleSidebar}
             >
               <List size={13} />
               <span>Contents ({headings.length})</span>
@@ -372,8 +381,9 @@ export default function DocViewer({ tab, onNotify, searchInputRef }: ViewerProps
             headings={headings}
             activeId={activeHeadingId}
             onSelect={handleSelectHeading}
-            open={showToc}
-            onToggle={() => setShowToc((v) => !v)}
+            open={slot.isPortaled ? true : showToc}
+            onToggle={slot.isPortaled ? undefined : () => setShowToc((v) => !v)}
+            portalHost={slot.portalHost}
           />
         )}
 

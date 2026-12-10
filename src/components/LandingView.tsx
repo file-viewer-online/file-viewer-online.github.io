@@ -1,9 +1,10 @@
-import { FileUp } from 'lucide-react';
+import { FileUp, FolderOpen } from 'lucide-react';
 import { Fragment } from 'react';
 import { SAMPLE_SPECS } from '../utils/sampleSpecs';
 
 interface LandingViewProps {
   onOpenPicker: () => void;
+  onOpenFolder: () => void;
   onLoadSample: (sampleId: string) => void;
   onOpenUrlPrompt: () => void;
   loadingSampleId: string | null;
@@ -11,6 +12,7 @@ interface LandingViewProps {
 
 export function LandingView({
   onOpenPicker,
+  onOpenFolder,
   onLoadSample,
   onOpenUrlPrompt,
   loadingSampleId,
@@ -41,13 +43,27 @@ export function LandingView({
           <div className="dv-dropzone-icon" aria-hidden="true">
             <FileUp size={32} strokeWidth={1.5} />
           </div>
-          <p className="dv-dropzone-heading">Drop your file here</p>
+          <p className="dv-dropzone-heading">Drop files or a folder here</p>
           <p className="dv-dropzone-sub">
             CSV, XLS/XLSX, Parquet, PDF, OFD, DOCX, PPTX, EPUB/MOBI/AZW3, GPX, XMind, PSD, RAW, 3D, Media, Archives &amp; Hex
             <br />
             Parsed strictly in-browser — binaries open read-only in Hex Inspector and are never executed.
           </p>
-          <span className="dv-btn dv-btn--primary dv-browse-btn">Browse files</span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <span className="dv-btn dv-btn--primary dv-browse-btn">Browse files</span>
+            <button
+              type="button"
+              className="dv-btn dv-browse-btn"
+              id="open-folder-trigger"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenFolder();
+              }}
+            >
+              <FolderOpen size={14} />
+              <span>Open folder</span>
+            </button>
+          </div>
         </div>
 
         <div className="dv-samples-inline" aria-label="Sample files">
@@ -87,10 +103,11 @@ export function LandingView({
         <h2>How it works</h2>
         <ol>
           <li>
-            <strong>Pick, drop, or paste.</strong> Drop files anywhere, click{' '}
-            <strong>Browse files</strong>, press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>V</kbd> for
-            clipboard content, or press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> for commands,
-            extra samples, and remote URLs.
+            <strong>Pick, drop, paste, or browse a folder.</strong> Drop files or an entire folder
+            anywhere, click <strong>Browse files</strong> / <strong>Open folder</strong> (
+            <kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>), press <kbd>⌘</kbd> / <kbd>Ctrl</kbd> +{' '}
+            <kbd>V</kbd> for clipboard content, or <kbd>⌘</kbd>+<kbd>K</kbd> for quick file switch
+            and URLs.
           </li>
           <li>
             <strong>Safe &amp; local with adaptive guards.</strong> Files are checked by 64 KB
@@ -100,8 +117,9 @@ export function LandingView({
             read-only and never executed.
           </li>
           <li>
-            <strong>Inspect, search, and export.</strong> Virtualized tables, SQLite tables, HAR
-            waterfalls, GPX elevation profiles, OFD fixed documents, mind maps, and hex dumps stay
+            <strong>Inspect, search, and export.</strong> Folder workspaces share a single{' '}
+            <code>Files | Contents</code> left rail without double nested sidebars, while tables,
+            SQLite queries, HAR waterfalls, GPX elevation profiles, OFD documents, and hex dumps stay
             fast with clean exports.
           </li>
         </ol>

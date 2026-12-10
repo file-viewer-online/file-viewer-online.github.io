@@ -18,6 +18,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import type { Database as SqlJsDatabase } from 'sql.js';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { serializeDelimited } from '../utils/csvParser';
@@ -90,6 +91,14 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
   const [selectedRowIdx, setSelectedRowIdx] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Tables',
+    count: tables.length,
+    available: !loading,
+    localOpen: showTables,
+    setLocalOpen: setShowTables,
+  });
 
   const dbRef = useRef<SqlJsDatabase | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -325,11 +334,11 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 220 }}>
           <button
             type="button"
-            className={`dv-btn ${showTables ? 'is-active' : ''}`}
-            onClick={() => setShowTables((v) => !v)}
+            className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+            onClick={slot.toggleSidebar}
             title="Toggle database tables"
             aria-label="Toggle database tables"
-            aria-expanded={showTables}
+            aria-expanded={slot.effectiveOpen}
           >
             <Table2 size={13} />
             <span className="dv-btn-label-hide-sm">Tables</span>
@@ -487,7 +496,7 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
       )}
 
       <div className="dv-sql-layout">
-        {!showTables && (
+        {!slot.isPortaled && !showTables && (
           <button
             type="button"
             className="dv-sidebar-edge-btn is-left"
@@ -498,44 +507,45 @@ export default function SqliteViewer({ tab, onNotify, searchInputRef }: ViewerPr
             <PanelLeftOpen size={15} />
           </button>
         )}
-        {showTables && (
-          <aside className="dv-sql-sidebar" aria-label="Database tables">
-            <div className="dv-sidebar-head-row">
-              <div className="dv-toc-title">Tables &amp; Views</div>
-              <button
-                type="button"
-                className="dv-btn dv-btn--icon dv-btn--ghost"
-                onClick={() => setShowTables(false)}
-                aria-label="Hide database tables"
-                title="Hide tables"
-              >
-                <PanelLeftClose size={14} />
-              </button>
-            </div>
-            {tables.length === 0 ? (
-              <div style={{ padding: '6px 8px', fontSize: 12, color: 'var(--text-muted)' }}>
-                No tables
+        {(slot.isPortaled ? !loading : showTables) &&
+          slot.renderSidebar(
+            <aside className="dv-sql-sidebar" aria-label="Database tables">
+              <div className="dv-sidebar-head-row" data-ws-hide-in-portal="true">
+                <div className="dv-toc-title">Tables &amp; Views</div>
+                <button
+                  type="button"
+                  className="dv-btn dv-btn--icon dv-btn--ghost"
+                  onClick={() => setShowTables(false)}
+                  aria-label="Hide database tables"
+                  title="Hide tables"
+                >
+                  <PanelLeftClose size={14} />
+                </button>
               </div>
-            ) : (
-              <ul className="dv-toc-list">
-                {tables.map((t) => (
-                  <li key={t.name}>
-                    <button
-                      type="button"
-                      className={`dv-toc-link dv-sql-table-btn ${activeTable === t.name ? 'is-active' : ''}`}
-                      onClick={() => selectTable(t.name)}
-                      title={t.name}
-                    >
-                      <Table2 size={12} />
-                      <span className="dv-sql-table-name">{t.name}</span>
-                      <span className="dv-sql-table-cnt">{formatNumber(t.rowCount)}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </aside>
-        )}
+              {tables.length === 0 ? (
+                <div style={{ padding: '6px 8px', fontSize: 12, color: 'var(--text-muted)' }}>
+                  No tables
+                </div>
+              ) : (
+                <ul className="dv-toc-list">
+                  {tables.map((t) => (
+                    <li key={t.name}>
+                      <button
+                        type="button"
+                        className={`dv-toc-link dv-sql-table-btn ${activeTable === t.name ? 'is-active' : ''}`}
+                        onClick={() => selectTable(t.name)}
+                        title={t.name}
+                      >
+                        <Table2 size={12} />
+                        <span className="dv-sql-table-name">{t.name}</span>
+                        <span className="dv-sql-table-cnt">{formatNumber(t.rowCount)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </aside>
+          )}
 
         <div className="dv-sql-grid-wrap">
           {loading ? (

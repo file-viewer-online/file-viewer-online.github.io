@@ -1,19 +1,27 @@
+import './styles/workspace.css';
 import {
   Component,
   lazy,
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
   type ReactNode,
 } from 'react';
-import { AlertTriangle, PanelTopOpen, X } from 'lucide-react';
+import { AlertTriangle, FolderOpen, PanelTopOpen, X } from 'lucide-react';
 import { DropOverlay } from './components/DropOverlay';
 import { LandingView } from './components/LandingView';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
+import { WorkspaceSidebar } from './components/WorkspaceSidebar';
+import {
+  WorkspaceSidebarContext,
+  type WorkspaceContentSlot,
+  type WorkspaceSidebarContextValue,
+} from './components/WorkspaceSidebarContext';
 import type {
   EncodingChoice,
   FileKind,
@@ -31,7 +39,16 @@ import {
   validateFileHeader,
   validateFilePreRead,
 } from './utils/fileGuard';
-import { formatBytes } from './utils/formatBytes';
+import {
+  buildWorkspaceFromDrop,
+  buildWorkspaceFromFileList,
+  extractDroppedEntriesSync,
+  MAX_WORKSPACE_FILES,
+  openDirectoryFromPicker,
+  type WorkspaceFileEntry,
+  type WorkspaceFolder,
+} from './utils/folderWorkspace';
+import { formatBytes, formatNumber } from './utils/formatBytes';
 import { purgeLegacySessionStorage } from './utils/sessionStore';
 
 const CHUNK_RELOAD_KEY = 'fvo-chunk-reload-ts';
@@ -246,11 +263,18 @@ interface ToastState {
 interface PendingLargeFile {
   file: File;
   reason: string;
+  workspacePath?: string;
+  pin?: boolean;
 }
 
 export default function App() {
   const [tabs, setTabs] = useState<OpenFileTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceFolder | null>(null);
+  const [wsSidebarOpen, setWsSidebarOpen] = useState(true);
+  const [wsActivePane, setWsActivePane] = useState<'files' | 'contents'>('files');
+  const [wsPortalHost, setWsPortalHost] = useState<HTMLDivElement | null>(null);
+  const [wsContentSlot, setWsContentSlot] = useState<WorkspaceContentSlot | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [isDragging, setIsDragging] = useState(false);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
@@ -262,9 +286,13 @@ export default function App() {
   const [pendingLargeFiles, setPendingLargeFiles] = useState<PendingLargeFile[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const tabsRef = useRef<OpenFileTab[]>(tabs);
+  tabsRef.current = tabs;
+  const wsOpenSeqRef = useRef(0);
 
   const notify = useCallback((message: string, tone: ToastTone = 'info') => {
     setToast({ message, tone });
@@ -368,6 +396,223 @@ export default function App() {
       openBufferAsTab(name, buffer, buffer.byteLength);
     },
     [openBufferAsTab, notify]
+  );
+
+  const registerContentSlot = useCallback((slot: WorkspaceContentSlot | null) => {
+    setWsContentSlot(slot);
+  }, []);
+
+  const wsEffectivePane: 'files' | 'contents' =
+    wsActivePane === 'contents' && wsContentSlot !== null ? 'contents' : 'files';
+
+  const toggleContentsPane = useCallback(() => {
+    if (!wsSidebarOpen) {
+      setWsSidebarOpen(true);
+      setWsActivePane('contents');
+    } else if (wsActivePane === 'contents' && wsContentSlot !== null) {
+      setWsActivePane('files');
+    } else {
+      setWsActivePane('contents');
+    }
+  }, [wsSidebarOpen, wsActivePane, wsContentSlot]);
+
+  const closeWorkspaceSidebar = useCallback(() => {
+    setWsSidebarOpen(false);
+  }, []);
+
+  const activateWorkspaceFolder = useCallback(
+    (folder: WorkspaceFolder) => {
+      wsOpenSeqRef.current += 1;
+      setTabs((prev) => {
+        const kept = prev.filter((t) => !t.workspacePath);
+        setActiveTabId((currActive) => {
+          if (currActive && kept.some((t) => t.id === currActive)) {
+            return currActive;
+          }
+          return kept[0]?.id ?? null;
+        });
+        return kept;
+      });
+      setWorkspace(folder);
+      setWsSidebarOpen(true);
+      setWsActivePane('files');
+      setWsContentSlot(null);
+
+      const skippedPart =
+        folder.skippedIgnoredDirs.length > 0
+          ? `, skipped ${formatNumber(folder.skippedIgnoredDirs.length)} ignored folder(s)`
+          : '';
+      if (folder.truncated) {
+        notify(
+          `Opened folder "${folder.rootName}" (showing first ${formatNumber(MAX_WORKSPACE_FILES)} files${skippedPart})`,
+          'warn'
+        );
+      } else {
+        notify(
+          `Opened folder "${folder.rootName}" (${formatNumber(folder.entries.length)} files${skippedPart})`
+        );
+      }
+    },
+    [notify]
+  );
+
+  const closeWorkspaceFolder = useCallback(() => {
+    wsOpenSeqRef.current += 1;
+    setTabs((prev) => {
+      const kept = prev.filter((t) => !t.workspacePath);
+      setActiveTabId((currActive) => {
+        if (currActive && kept.some((t) => t.id === currActive)) {
+          return currActive;
+        }
+        return kept[0]?.id ?? null;
+      });
+      return kept;
+    });
+    setWorkspace(null);
+    setWsActivePane('files');
+    setWsContentSlot(null);
+  }, []);
+
+  const triggerFolderPicker = useCallback(async () => {
+    try {
+      const picked = await openDirectoryFromPicker();
+      activateWorkspaceFolder(picked);
+      return;
+    } catch (err) {
+      if ((err as DOMException)?.name === 'AbortError') {
+        return;
+      }
+      // Fall back to <input webkitdirectory> if showDirectoryPicker fails or is unavailable
+    }
+    folderInputRef.current?.click();
+  }, [activateWorkspaceFolder]);
+
+  const handlePinTab = useCallback((id: string) => {
+    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, isPreview: false } : t)));
+  }, []);
+
+  const openWorkspaceFile = useCallback(
+    async (entry: WorkspaceFileEntry, pin = false, allowWarn = false) => {
+      const existing = tabsRef.current.find((t) => t.workspacePath === entry.path);
+      if (existing) {
+        if (pin && existing.isPreview) {
+          setTabs((prev) =>
+            prev.map((t) => (t.id === existing.id ? { ...t, isPreview: false } : t))
+          );
+        }
+        setActiveTabId(existing.id);
+        return;
+      }
+
+      const seq = ++wsOpenSeqRef.current;
+      try {
+        const file = await entry.getFile();
+        if (seq !== wsOpenSeqRef.current) return;
+
+        const preCheck = validateFilePreRead(file.name, file.size);
+        if (preCheck.status === 'block') {
+          notify(`Skipped ${entry.path}: ${preCheck.reason}`, 'warn');
+          return;
+        }
+        if (preCheck.status === 'warn' && !allowWarn) {
+          setPendingLargeFiles((prev) => [
+            ...prev,
+            { file, reason: preCheck.reason, workspacePath: entry.path, pin },
+          ]);
+          return;
+        }
+
+        const headBuf = await file.slice(0, HEADER_SNIFF_BYTES).arrayBuffer();
+        if (seq !== wsOpenSeqRef.current) return;
+
+        const headCheck = validateFileHeader(file.name, new Uint8Array(headBuf));
+        if (headCheck.status === 'block') {
+          notify(`Skipped ${entry.path}: ${headCheck.reason}`, 'warn');
+          return;
+        }
+
+        const { kind, detectedEncoding } = detectFileKind(file.name, headBuf);
+        const shouldStreamBlob =
+          isZeroCopyStreamingExt(file.name) ||
+          kind === 'video' ||
+          kind === 'audio' ||
+          kind === 'pdf' ||
+          kind === 'image' ||
+          kind === 'binary';
+
+        const buffer = shouldStreamBlob ? new ArrayBuffer(0) : await file.arrayBuffer();
+        if (seq !== wsOpenSeqRef.current) return;
+
+        const dup = tabsRef.current.find((t) => t.workspacePath === entry.path);
+        if (dup) {
+          if (pin && dup.isPreview) {
+            setTabs((prev) =>
+              prev.map((t) => (t.id === dup.id ? { ...t, isPreview: false } : t))
+            );
+          }
+          setActiveTabId(dup.id);
+          return;
+        }
+
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const newTab: OpenFileTab = {
+          id,
+          name: file.name,
+          size: file.size,
+          buffer,
+          ...(shouldStreamBlob ? { blob: file } : {}),
+          kind,
+          detectedKind: kind,
+          encoding: 'auto',
+          detectedEncoding,
+          addedAt: Date.now(),
+          workspacePath: entry.path,
+          isPreview: !pin,
+        };
+
+        setTabs((prev) => {
+          if (!pin) {
+            const previewIdx = prev.findIndex((t) => t.isPreview);
+            if (previewIdx !== -1) {
+              const next = [...prev];
+              next[previewIdx] = newTab;
+              return next;
+            }
+          }
+          return [...prev, newTab];
+        });
+        setActiveTabId(id);
+      } catch {
+        notify(`Unable to read ${entry.path}`, 'warn');
+      }
+    },
+    [notify]
+  );
+
+  const wsContextValue = useMemo<WorkspaceSidebarContextValue>(
+    () => ({
+      isWorkspaceActive: workspace !== null,
+      sidebarOpen: wsSidebarOpen,
+      activePane: wsActivePane,
+      effectivePane: wsEffectivePane,
+      portalHost: wsPortalHost,
+      contentSlot: wsContentSlot,
+      registerContentSlot,
+      setActivePane: setWsActivePane,
+      toggleContentsPane,
+      closeSidebar: closeWorkspaceSidebar,
+    }),
+    [
+      workspace,
+      wsSidebarOpen,
+      wsActivePane,
+      wsEffectivePane,
+      wsPortalHost,
+      wsContentSlot,
+      registerContentSlot,
+      toggleContentsPane,
+      closeWorkspaceSidebar,
+    ]
   );
 
   const openFiles = useCallback(
@@ -686,16 +931,16 @@ export default function App() {
       if (target && target.buffer.byteLength === 0 && target.blob && kind !== 'csv' && kind !== 'pdf' && kind !== 'image' && kind !== 'audio' && kind !== 'video' && kind !== 'binary') {
         void target.blob.arrayBuffer().then((buf) => {
           setTabs((curr) =>
-            curr.map((t) => (t.id === id ? { ...t, buffer: buf, kind } : t))
+            curr.map((t) => (t.id === id ? { ...t, buffer: buf, kind, isPreview: false } : t))
           );
         });
       }
-      return prev.map((t) => (t.id === id ? { ...t, kind } : t));
+      return prev.map((t) => (t.id === id ? { ...t, kind, isPreview: false } : t));
     });
   }, []);
 
   const handleChangeEncoding = useCallback((id: string, encoding: EncodingChoice) => {
-    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, encoding } : t)));
+    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, encoding, isPreview: false } : t)));
   }, []);
 
   const triggerFilePicker = useCallback(() => {
@@ -737,28 +982,18 @@ export default function App() {
       dragDepthRef.current = 0;
       setIsDragging(false);
 
-      const items = e.dataTransfer?.items;
-      if (items && items.length > 0) {
-        const filesToOpen: File[] = [];
-        let dirCount = 0;
-
-        for (const item of Array.from(items)) {
-          if (item.kind !== 'file') continue;
-          const entry = (
-            item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }
-          ).webkitGetAsEntry?.();
-          if (entry?.isDirectory) {
-            dirCount += 1;
-            continue;
+      const snapshot = extractDroppedEntriesSync(e.dataTransfer);
+      if (snapshot.entries.length > 0 || snapshot.files.length > 0) {
+        void (async () => {
+          const result = await buildWorkspaceFromDrop(snapshot);
+          if (result.folder) {
+            activateWorkspaceFolder(result.folder);
           }
-          const f = item.getAsFile();
-          if (f) filesToOpen.push(f);
-        }
-
-        if (filesToOpen.length > 0 || dirCount > 0) {
-          void openFiles(filesToOpen, dirCount);
-          return;
-        }
+          if (result.looseFiles.length > 0) {
+            void openFiles(result.looseFiles, 0);
+          }
+        })();
+        return;
       }
 
       if (e.dataTransfer?.files?.length) {
@@ -777,7 +1012,7 @@ export default function App() {
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
     };
-  }, [openFiles]);
+  }, [openFiles, activateWorkspaceFolder]);
 
   // Global paste (text or files)
   useEffect(() => {
@@ -816,9 +1051,21 @@ export default function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        void triggerFolderPicker();
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         triggerFilePicker();
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && workspace !== null) {
+        e.preventDefault();
+        setWsSidebarOpen((v) => !v);
         return;
       }
 
@@ -885,7 +1132,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [triggerFilePicker, tabs, activeTabId, headerHidden, paletteOpen, shortcutsOpen, pendingLargeFiles.length]);
+  }, [triggerFilePicker, triggerFolderPicker, workspace, tabs, activeTabId, headerHidden, paletteOpen, shortcutsOpen, pendingLargeFiles.length]);
 
   useEffect(() => {
     if (!activeTabId && headerHidden) {
@@ -983,13 +1230,38 @@ export default function App() {
         }}
       />
 
+      <label htmlFor="fvo-folder-input" className="sr-only">
+        Choose a local folder to open
+      </label>
+      <input
+        id="fvo-folder-input"
+        ref={folderInputRef}
+        type="file"
+        multiple
+        className="sr-only"
+        aria-label="Choose a local folder to open"
+        {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            const folder = buildWorkspaceFromFileList(e.target.files);
+            activateWorkspaceFolder(folder);
+            e.target.value = '';
+          }
+        }}
+      />
+
       <TopBar
         tabs={tabs}
         activeTabId={activeTabId}
         theme={theme}
+        hasWorkspace={workspace !== null}
+        workspaceSidebarOpen={wsSidebarOpen}
         onSelectTab={setActiveTabId}
+        onPinTab={handlePinTab}
         onCloseTab={handleCloseTab}
         onOpenPicker={triggerFilePicker}
+        onOpenFolder={() => void triggerFolderPicker()}
+        onToggleWorkspaceSidebar={() => setWsSidebarOpen((v) => !v)}
         onOpenPalette={() => {
           setPaletteMode('commands');
           setPaletteOpen(true);
@@ -1011,32 +1283,109 @@ export default function App() {
         </button>
       )}
 
-      <div className="dv-main">
-        {!activeTab ? (
-          <LandingView
-            onOpenPicker={triggerFilePicker}
-            onLoadSample={handleLoadSample}
-            onOpenUrlPrompt={() => {
-              setPaletteMode('url');
-              setPaletteOpen(true);
-            }}
-            loadingSampleId={loadingSampleId}
-          />
-        ) : (
-          <ViewerErrorBoundary key={activeTab.id}>
-            <Suspense
-              fallback={
-                <div className="dv-state-box">
-                  <div className="dv-spinner" />
-                  <span>Loading viewer…</span>
+      <WorkspaceSidebarContext.Provider value={wsContextValue}>
+        <div className={`dv-main ${workspace ? 'has-workspace' : ''}`}>
+          {workspace && (
+            <WorkspaceSidebar
+              folder={workspace}
+              activeFilePath={activeTab?.workspacePath ?? null}
+              sidebarOpen={wsSidebarOpen}
+              activePane={wsActivePane}
+              contentSlot={wsContentSlot}
+              onChangePane={setWsActivePane}
+              onSelectFile={(entry, pin) => void openWorkspaceFile(entry, pin)}
+              onOpenFolder={() => void triggerFolderPicker()}
+              onCloseFolder={closeWorkspaceFolder}
+              onToggleSidebar={() => setWsSidebarOpen((v) => !v)}
+              onPortalHostChange={setWsPortalHost}
+            />
+          )}
+
+          {workspace ? (
+            <div className="dv-ws-stage">
+              {activeTab ? (
+                <ViewerErrorBoundary key={activeTab.id}>
+                  <Suspense
+                    fallback={
+                      <div className="dv-state-box">
+                        <div className="dv-spinner" />
+                        <span>Loading viewer…</span>
+                      </div>
+                    }
+                  >
+                    {renderViewer(activeTab)}
+                  </Suspense>
+                </ViewerErrorBoundary>
+              ) : (
+                <div className="dv-ws-empty">
+                  <div className="dv-ws-empty-card">
+                    <FolderOpen size={28} className="dv-ws-empty-icon" aria-hidden="true" />
+                    <h2 className="dv-ws-empty-title">{workspace.rootName}</h2>
+                    <p className="dv-ws-empty-sub">
+                      {formatNumber(workspace.entries.length)} local file(s) ready. Select any file from the Files rail to preview, or double-click to pin a tab.
+                    </p>
+                    {workspace.entries.length > 0 && (
+                      <div className="dv-ws-quick-list">
+                        {workspace.entries.slice(0, 6).map((entry) => (
+                          <button
+                            key={entry.path}
+                            type="button"
+                            className="dv-btn"
+                            onClick={() => void openWorkspaceFile(entry, false)}
+                            title={entry.path}
+                          >
+                            {entry.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <button
+                        type="button"
+                        className="dv-btn dv-btn--primary"
+                        onClick={() => void triggerFolderPicker()}
+                      >
+                        Open another folder
+                      </button>
+                      <button
+                        type="button"
+                        className="dv-btn"
+                        onClick={closeWorkspaceFolder}
+                      >
+                        Close folder
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              }
-            >
-              {renderViewer(activeTab)}
-            </Suspense>
-          </ViewerErrorBoundary>
-        )}
-      </div>
+              )}
+            </div>
+          ) : !activeTab ? (
+            <LandingView
+              onOpenPicker={triggerFilePicker}
+              onOpenFolder={() => void triggerFolderPicker()}
+              onLoadSample={handleLoadSample}
+              onOpenUrlPrompt={() => {
+                setPaletteMode('url');
+                setPaletteOpen(true);
+              }}
+              loadingSampleId={loadingSampleId}
+            />
+          ) : (
+            <ViewerErrorBoundary key={activeTab.id}>
+              <Suspense
+                fallback={
+                  <div className="dv-state-box">
+                    <div className="dv-spinner" />
+                    <span>Loading viewer…</span>
+                  </div>
+                }
+              >
+                {renderViewer(activeTab)}
+              </Suspense>
+            </ViewerErrorBoundary>
+          )}
+        </div>
+      </WorkspaceSidebarContext.Provider>
 
       {isDragging && <DropOverlay />}
       <Toast message={toast?.message ?? null} tone={toast?.tone} />
@@ -1092,9 +1441,29 @@ export default function App() {
                   type="button"
                   className="dv-btn dv-btn--primary"
                   onClick={() => {
-                    const batch = pendingLargeFiles.map((p) => p.file);
+                    const pending = pendingLargeFiles;
                     setPendingLargeFiles([]);
-                    void openFiles(batch, 0, true);
+                    const looseBatch = pending.filter((p) => !p.workspacePath).map((p) => p.file);
+                    const wsBatch = pending.filter((p) => Boolean(p.workspacePath));
+                    if (looseBatch.length > 0) {
+                      void openFiles(looseBatch, 0, true);
+                    }
+                    for (const item of wsBatch) {
+                      const path = item.workspacePath!;
+                      const existingEntry = workspace?.entries.find((e) => e.path === path);
+                      void openWorkspaceFile(
+                        existingEntry ?? {
+                          path,
+                          name: item.file.name,
+                          lowerPath: path.toLowerCase(),
+                          size: item.file.size,
+                          inferredKind: 'binary',
+                          getFile: async () => item.file,
+                        },
+                        Boolean(item.pin),
+                        true
+                      );
+                    }
                   }}
                 >
                   Open anyway
@@ -1114,11 +1483,15 @@ export default function App() {
             activeTab={activeTab}
             theme={theme}
             headerHidden={headerHidden}
+            workspace={workspace}
             onClose={() => setPaletteOpen(false)}
             onSelectTab={setActiveTabId}
             onCloseTab={handleCloseTab}
             onCloseAllTabs={handleCloseAllTabs}
             onOpenPicker={triggerFilePicker}
+            onOpenFolder={() => void triggerFolderPicker()}
+            onCloseFolder={closeWorkspaceFolder}
+            onSelectWorkspaceFile={(entry, pin) => void openWorkspaceFile(entry, pin)}
             onOpenUrl={(url) => void openFromUrl(url)}
             onLoadSample={(id) => void handleLoadSample(id)}
             onChangeKind={handleChangeKind}

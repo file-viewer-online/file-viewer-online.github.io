@@ -17,8 +17,10 @@ Before loading a full file into memory, the viewer skips folders and macOS `.DS_
 
 ## Shortcuts & Extras
 
-- `⌘/Ctrl + K`: Command Palette & open remote URLs (`?url=...` / `?sample=...`)
+- `⌘/Ctrl + K`: Command Palette, quick workspace file switcher & open remote URLs (`?url=...` / `?sample=...`)
 - `⌘/Ctrl + O` / `⌘/Ctrl + V`: Open files or paste clipboard content
+- `⌘/Ctrl + Shift + O` / Drag Folder: Open a local directory into a Typora-style single-rail `Files | Contents` sidebar with italic single-click preview tabs
+- `⌘/Ctrl + B`: Show/hide folder sidebar when a directory is open
 - `Shift + F` / `Esc`: Toggle full-screen Focus mode (hide/show header & toolbar)
 - `/`, `Enter`, `Shift+Enter`: In-viewer search and match navigation
 - `?`: Keyboard shortcuts guide

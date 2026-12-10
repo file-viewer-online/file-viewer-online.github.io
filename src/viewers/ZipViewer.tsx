@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FormatBadge } from '../components/FormatBadge';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import { getTabArrayBuffer, type FileKind, type ViewerProps } from '../types';
 import {
   ArchivePasswordRequiredError,
@@ -208,6 +209,14 @@ export default function ZipViewer({
 
   const archiveRef = useRef<LoadedArchive | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Archive',
+    count: entries.length,
+    available: entries.length > 0 && !loading && !passwordNeeded,
+    localOpen: true,
+    setLocalOpen: () => {},
+  });
 
   useEffect(() => {
     setActivePassword(undefined);
@@ -440,6 +449,12 @@ export default function ZipViewer({
     overscan: 16,
   });
 
+  useEffect(() => {
+    if (slot.effectiveOpen) {
+      rowVirtualizer.measure();
+    }
+  }, [slot.effectiveOpen, treeRows.length, rowVirtualizer]);
+
   const openEntryByPath = async (entry: ArchiveEntryMeta) => {
     if (!onOpenGeneratedFile || !entry.canOpen || !archiveRef.current) return;
     const pre = validateFilePreRead(entry.baseName, entry.size);
@@ -498,6 +513,17 @@ export default function ZipViewer({
     <div className="dv-zip-wrap">
       <div className="dv-toolbar">
         <div className="dv-toolbar-group" style={{ flex: 1, minWidth: 200 }}>
+          {slot.isPortaled && (
+            <button
+              type="button"
+              className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+              onClick={slot.toggleSidebar}
+            >
+              <Archive size={13} />
+              <span>Archive ({formatNumber(entries.length)})</span>
+            </button>
+          )}
+
           {skillEntry && (
             <button
               type="button"
@@ -661,92 +687,94 @@ export default function ZipViewer({
         </div>
       ) : (
         <div className="dv-zip-split">
-          <div className="dv-zip-list-pane" ref={scrollRef}>
-            {treeRows.length === 0 ? (
-              <div className="dv-state-box" style={{ minHeight: 180 }}>
-                <p>No archive entries match your filter.</p>
-                <button
-                  type="button"
-                  className="dv-btn"
-                  onClick={() => {
-                    setQuery('');
-                    setCategoryFilter('all');
-                  }}
+          {slot.renderSidebar(
+            <div className="dv-zip-list-pane" ref={scrollRef}>
+              {treeRows.length === 0 ? (
+                <div className="dv-state-box" style={{ minHeight: 180 }}>
+                  <p>No archive entries match your filter.</p>
+                  <button
+                    type="button"
+                    className="dv-btn"
+                    onClick={() => {
+                      setQuery('');
+                      setCategoryFilter('all');
+                    }}
+                  >
+                    Clear filter
+                  </button>
+                </div>
+              ) : (
+                <div
+                  className="dv-zip-vlist"
+                  style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}
                 >
-                  Clear filter
-                </button>
-              </div>
-            ) : (
-              <div
-                className="dv-zip-vlist"
-                style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}
-              >
-                {rowVirtualizer.getVirtualItems().map((vRow) => {
-                  const row = treeRows[vRow.index];
-                  if (!row) return null;
+                  {rowVirtualizer.getVirtualItems().map((vRow) => {
+                    const row = treeRows[vRow.index];
+                    if (!row) return null;
 
-                  if (row.kind === 'folder') {
-                    const isOpen = expandedDirs.has(row.path);
+                    if (row.kind === 'folder') {
+                      const isOpen = expandedDirs.has(row.path);
+                      return (
+                        <div
+                          key={row.id}
+                          className="dv-zip-tree-row is-folder"
+                          style={{
+                            height: vRow.size,
+                            transform: `translateY(${vRow.start}px)`,
+                            paddingLeft: 10 + row.depth * 16,
+                          }}
+                          onClick={() => toggleFolder(row.path)}
+                        >
+                          <span className="dv-zip-caret">
+                            {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                          </span>
+                          <span className="dv-zip-folder-icon">
+                            {isOpen ? <FolderOpen size={14} /> : <Folder size={14} />}
+                          </span>
+                          <span className="dv-zip-path">{row.name}</span>
+                          <span className="dv-zip-meta-muted">
+                            {row.fileCount} · {formatBytes(row.totalSize)}
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    const entry = row.entry;
+                    const isSel = selectedEntry?.path === entry.path;
+
                     return (
                       <div
                         key={row.id}
-                        className="dv-zip-tree-row is-folder"
+                        className={`dv-zip-tree-row ${isSel ? 'is-selected' : ''} ${
+                          entry.canOpen ? '' : 'is-blocked'
+                        }`}
                         style={{
                           height: vRow.size,
                           transform: `translateY(${vRow.start}px)`,
-                          paddingLeft: 10 + row.depth * 16,
+                          paddingLeft: (effectiveFlatMode ? 10 : 28) + row.depth * 16,
                         }}
-                        onClick={() => toggleFolder(row.path)}
+                        onClick={() => setSelectedEntry(entry)}
+                        onDoubleClick={() => {
+                          if (entry.canOpen && onOpenGeneratedFile) {
+                            void openEntryByPath(entry);
+                          }
+                        }}
+                        title={entry.path}
                       >
-                        <span className="dv-zip-caret">
-                          {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <FormatBadge kind={entry.inferredKind} />
+                        <span className="dv-zip-path">
+                          {effectiveFlatMode ? entry.path : entry.baseName}
                         </span>
-                        <span className="dv-zip-folder-icon">
-                          {isOpen ? <FolderOpen size={14} /> : <Folder size={14} />}
-                        </span>
-                        <span className="dv-zip-path">{row.name}</span>
                         <span className="dv-zip-meta-muted">
-                          {row.fileCount} · {formatBytes(row.totalSize)}
+                          {entry.canOpen ? formatBytes(entry.size) : 'Blocked'}
                         </span>
                       </div>
                     );
-                  }
-
-                  const entry = row.entry;
-                  const isSel = selectedEntry?.path === entry.path;
-
-                  return (
-                    <div
-                      key={row.id}
-                      className={`dv-zip-tree-row ${isSel ? 'is-selected' : ''} ${
-                        entry.canOpen ? '' : 'is-blocked'
-                      }`}
-                      style={{
-                        height: vRow.size,
-                        transform: `translateY(${vRow.start}px)`,
-                        paddingLeft: (effectiveFlatMode ? 10 : 28) + row.depth * 16,
-                      }}
-                      onClick={() => setSelectedEntry(entry)}
-                      onDoubleClick={() => {
-                        if (entry.canOpen && onOpenGeneratedFile) {
-                          void openEntryByPath(entry);
-                        }
-                      }}
-                      title={entry.path}
-                    >
-                      <FormatBadge kind={entry.inferredKind} />
-                      <span className="dv-zip-path">
-                        {effectiveFlatMode ? entry.path : entry.baseName}
-                      </span>
-                      <span className="dv-zip-meta-muted">
-                        {entry.canOpen ? formatBytes(entry.size) : 'Blocked'}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <section className="dv-zip-preview-pane" aria-label="Archive file preview">
             {!selectedEntry ? (

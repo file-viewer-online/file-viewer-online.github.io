@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as UTIF from 'utif2';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import { getTabArrayBuffer, getTabBlob, type ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { formatNumber } from '../utils/formatBytes';
@@ -611,6 +612,14 @@ export default function OfdViewer({
 
   const totalPages = doc?.pages.length ?? 0;
 
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Contents',
+    count: totalPages || undefined,
+    available: Boolean(doc && activePage),
+    localOpen: sidebarOpen,
+    setLocalOpen: setSidebarOpen,
+  });
+
   return (
     <div className="dv-ofd-wrap">
       <div className="dv-toolbar">
@@ -618,8 +627,8 @@ export default function OfdViewer({
           {doc && (
             <button
               type="button"
-              className={`dv-btn ${sidebarOpen ? 'is-active' : ''}`}
-              onClick={() => setSidebarOpen((v) => !v)}
+              className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+              onClick={slot.toggleSidebar}
             >
               <List size={13} />
               <span>Contents</span>
@@ -837,117 +846,118 @@ export default function OfdViewer({
         </div>
       ) : (
         <div className="dv-ofd-body">
-          {sidebarOpen && (
-            <aside className="dv-ofd-sidebar" aria-label="OFD contents and info">
-              <div className="dv-ofd-sidebar-head">
-                <div className="dv-segmented" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sidebarTab === 'pages'}
-                    className={`dv-segmented-btn ${sidebarTab === 'pages' ? 'is-active' : ''}`}
-                    onClick={() => setSidebarTab('pages')}
-                  >
-                    Pages
-                  </button>
-                  {doc.outlines.length > 0 && (
+          {(slot.isPortaled || sidebarOpen) &&
+            slot.renderSidebar(
+              <aside className="dv-ofd-sidebar" aria-label="OFD contents and info">
+                <div className="dv-ofd-sidebar-head">
+                  <div className="dv-segmented" role="tablist">
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={sidebarTab === 'outline'}
-                      className={`dv-segmented-btn ${sidebarTab === 'outline' ? 'is-active' : ''}`}
-                      onClick={() => setSidebarTab('outline')}
+                      aria-selected={sidebarTab === 'pages'}
+                      className={`dv-segmented-btn ${sidebarTab === 'pages' ? 'is-active' : ''}`}
+                      onClick={() => setSidebarTab('pages')}
                     >
-                      Outline
+                      Pages
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sidebarTab === 'info'}
-                    className={`dv-segmented-btn ${sidebarTab === 'info' ? 'is-active' : ''}`}
-                    onClick={() => setSidebarTab('info')}
-                  >
-                    Info
-                  </button>
-                </div>
-              </div>
-
-              <div className="dv-ofd-sidebar-scroll">
-                {sidebarTab === 'pages' && (
-                  <div>
-                    {doc.pages.map((p) => (
+                    {doc.outlines.length > 0 && (
                       <button
-                        key={p.index}
                         type="button"
-                        className={`dv-ofd-page-item ${p.index + 1 === currentPage ? 'is-active' : ''}`}
-                        onClick={() => goToPage(p.index + 1)}
+                        role="tab"
+                        aria-selected={sidebarTab === 'outline'}
+                        className={`dv-segmented-btn ${sidebarTab === 'outline' ? 'is-active' : ''}`}
+                        onClick={() => setSidebarTab('outline')}
                       >
-                        <span>Page {p.index + 1}</span>
-                        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                          {Math.round(p.widthMm)}×{Math.round(p.heightMm)} mm
-                        </span>
+                        Outline
                       </button>
-                    ))}
+                    )}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sidebarTab === 'info'}
+                      className={`dv-segmented-btn ${sidebarTab === 'info' ? 'is-active' : ''}`}
+                      onClick={() => setSidebarTab('info')}
+                    >
+                      Info
+                    </button>
                   </div>
-                )}
+                </div>
 
-                {sidebarTab === 'outline' && renderOutlines(doc.outlines)}
-
-                {sidebarTab === 'info' && (
-                  <>
-                    <div className="dv-ofd-info-group">
-                      <h4 className="dv-ofd-info-title">Document Metadata</h4>
-                      {[
-                        ['Title', doc.docInfo.title],
-                        ['Author', doc.docInfo.author],
-                        ['Subject', doc.docInfo.subject],
-                        ['Creator', doc.docInfo.creator],
-                        ['Created', doc.docInfo.creationDate],
-                        ['Modified', doc.docInfo.modDate],
-                        ['Doc ID', doc.docInfo.docId],
-                      ]
-                        .filter(([, v]) => Boolean(v))
-                        .map(([k, v]) => (
-                          <div key={k} className="dv-ofd-info-kv">
-                            <span className="dv-ofd-info-k">{k}</span>
-                            <span className="dv-ofd-info-v">{v}</span>
-                          </div>
-                        ))}
+                <div className="dv-ofd-sidebar-scroll">
+                  {sidebarTab === 'pages' && (
+                    <div>
+                      {doc.pages.map((p) => (
+                        <button
+                          key={p.index}
+                          type="button"
+                          className={`dv-ofd-page-item ${p.index + 1 === currentPage ? 'is-active' : ''}`}
+                          onClick={() => goToPage(p.index + 1)}
+                        >
+                          <span>Page {p.index + 1}</span>
+                          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                            {Math.round(p.widthMm)}×{Math.round(p.heightMm)} mm
+                          </span>
+                        </button>
+                      ))}
                     </div>
+                  )}
 
-                    {doc.docInfo.customDatas.length > 0 && (
-                      <div className="dv-ofd-info-group">
-                        <h4 className="dv-ofd-info-title">Custom Properties</h4>
-                        {doc.docInfo.customDatas.map((cd, idx) => (
-                          <div key={idx} className="dv-ofd-info-kv">
-                            <span className="dv-ofd-info-k">{cd.name}</span>
-                            <span className="dv-ofd-info-v">{cd.value}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                  {sidebarTab === 'outline' && renderOutlines(doc.outlines)}
 
-                    {doc.signatures.length > 0 && (
+                  {sidebarTab === 'info' && (
+                    <>
                       <div className="dv-ofd-info-group">
-                        <h4 className="dv-ofd-info-title">Digital Seals ({doc.signatures.length})</h4>
-                        {doc.signatures.map((sig, idx) => (
-                          <div key={idx} className="dv-ofd-info-kv">
-                            <span className="dv-ofd-info-k">
-                              {sig.provider || `Signature #${sig.id}`}
-                            </span>
-                            <span className="dv-ofd-info-v">
-                              {[sig.method, sig.signedDate].filter(Boolean).join(' · ') || 'Embedded stamp'}
-                            </span>
-                          </div>
-                        ))}
+                        <h4 className="dv-ofd-info-title">Document Metadata</h4>
+                        {[
+                          ['Title', doc.docInfo.title],
+                          ['Author', doc.docInfo.author],
+                          ['Subject', doc.docInfo.subject],
+                          ['Creator', doc.docInfo.creator],
+                          ['Created', doc.docInfo.creationDate],
+                          ['Modified', doc.docInfo.modDate],
+                          ['Doc ID', doc.docInfo.docId],
+                        ]
+                          .filter(([, v]) => Boolean(v))
+                          .map(([k, v]) => (
+                            <div key={k} className="dv-ofd-info-kv">
+                              <span className="dv-ofd-info-k">{k}</span>
+                              <span className="dv-ofd-info-v">{v}</span>
+                            </div>
+                          ))}
                       </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </aside>
-          )}
+
+                      {doc.docInfo.customDatas.length > 0 && (
+                        <div className="dv-ofd-info-group">
+                          <h4 className="dv-ofd-info-title">Custom Properties</h4>
+                          {doc.docInfo.customDatas.map((cd, idx) => (
+                            <div key={idx} className="dv-ofd-info-kv">
+                              <span className="dv-ofd-info-k">{cd.name}</span>
+                              <span className="dv-ofd-info-v">{cd.value}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {doc.signatures.length > 0 && (
+                        <div className="dv-ofd-info-group">
+                          <h4 className="dv-ofd-info-title">Digital Seals ({doc.signatures.length})</h4>
+                          {doc.signatures.map((sig, idx) => (
+                            <div key={idx} className="dv-ofd-info-kv">
+                              <span className="dv-ofd-info-k">
+                                {sig.provider || `Signature #${sig.id}`}
+                              </span>
+                              <span className="dv-ofd-info-v">
+                                {[sig.method, sig.signedDate].filter(Boolean).join(' · ') || 'Embedded stamp'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </aside>
+            )}
 
           <div className="dv-ofd-stage" ref={stageRef}>
             <div className="dv-ofd-page-card">

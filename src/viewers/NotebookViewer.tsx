@@ -23,6 +23,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FormatEncodingControls } from '../components/FormatEncodingControls';
 import { TocSidebar } from '../components/TocSidebar';
+import { useWorkspaceSidebarSlot } from '../components/WorkspaceSidebarContext';
 import type { TocHeading, ViewerProps } from '../types';
 import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboard';
 import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/domSearch';
@@ -364,6 +365,14 @@ export default function NotebookViewer({
     return { items, headings };
   }, [parsed]);
 
+  const slot = useWorkspaceSidebarSlot({
+    label: 'Outline',
+    count: renderedCells.headings.length,
+    available: mode === 'notebook' && renderedCells.headings.length > 0,
+    localOpen: showToc,
+    setLocalOpen: setShowToc,
+  });
+
   const errorCount = useMemo(
     () => renderedCells.items.filter((c) => c.hasError).length,
     [renderedCells.items]
@@ -624,8 +633,8 @@ export default function NotebookViewer({
               {renderedCells.headings.length > 0 && (
                 <button
                   type="button"
-                  className={`dv-btn ${showToc ? 'is-active' : ''}`}
-                  onClick={() => setShowToc((v) => !v)}
+                  className={`dv-btn ${slot.effectiveOpen ? 'is-active' : ''}`}
+                  onClick={slot.toggleSidebar}
                 >
                   <List size={13} />
                   <span>Outline ({renderedCells.headings.length})</span>
@@ -802,8 +811,9 @@ export default function NotebookViewer({
             headings={renderedCells.headings}
             activeId={activeHeadingId}
             onSelect={handleSelectHeading}
-            open={showToc}
-            onToggle={() => setShowToc((v) => !v)}
+            open={slot.isPortaled ? true : showToc}
+            onToggle={slot.isPortaled ? undefined : () => setShowToc((v) => !v)}
+            portalHost={slot.portalHost}
           />
         )}
 
