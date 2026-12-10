@@ -11,6 +11,8 @@ import {
   Music,
   PictureInPicture2,
   Repeat,
+  RotateCcw,
+  RotateCw,
   SkipBack,
   SkipForward,
   X,
@@ -25,6 +27,12 @@ import { sniffMp4VideoCodec, type Mp4CodecInfo } from '../utils/mp4CodecSniff';
 
 const SPEEDS = [0.5, 1, 1.25, 1.5, 2] as const;
 const LARGE_MEDIA_PRELOAD_BYTES = 32 * 1024 * 1024;
+
+type OrientationMode = 'auto' | 'landscape-overlay' | 'inline-rotated';
+type LockableScreenOrientation = ScreenOrientation & {
+  lock?: (orientation: 'landscape' | 'portrait' | 'any') => Promise<void>;
+  unlock?: () => void;
+};
 
 function isAppleMobileDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -83,9 +91,15 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
   const [dropRatePct, setDropRatePct] = useState<number | null>(null);
   const [stalledCount, setStalledCount] = useState(0);
   const [perfHintDismissed, setPerfHintDismissed] = useState(false);
+  const [orientationMode, setOrientationMode] = useState<OrientationMode>('auto');
+  const [landscapeAngle, setLandscapeAngle] = useState<90 | -90>(90);
+  const [nativeLandscapeActive, setNativeLandscapeActive] = useState(false);
+  const [stageBox, setStageBox] = useState<{ w: number; h: number } | null>(null);
 
   const mediaRef = useRef<(HTMLVideoElement & HTMLAudioElement) | null>(null);
   const activeMediaNodeRef = useRef<(HTMLVideoElement & HTMLAudioElement) | null>(null);
+  const videoStageRef = useRef<HTMLDivElement | null>(null);
+  const nativeOrientationLockedRef = useRef(false);
   const vizCanvasRef = useRef<HTMLCanvasElement>(null);
   const dropTimerRef = useRef<number | null>(null);
   const prevQualityRef = useRef<{ total: number; dropped: number } | null>(null);
@@ -95,6 +109,8 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     sourceEl: HTMLMediaElement;
     rafId: number;
   } | null>(null);
+
+  const isOrientationActive = orientationMode !== 'auto' || nativeLandscapeActive;
 
   const handleMediaRef = useCallback(
     (node: (HTMLVideoElement & HTMLAudioElement) | null) => {
@@ -112,6 +128,29 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
       dropTimerRef.current = null;
     }
   }, []);
+
+  const unlockNativeOrientation = useCallback(() => {
+    if (!nativeOrientationLockedRef.current) return;
+    try {
+      const orient = window.screen?.orientation as LockableScreenOrientation | undefined;
+      orient?.unlock?.();
+    } catch {
+      // Ignore unlock failures on unsupported browsers
+    }
+    nativeOrientationLockedRef.current = false;
+    setNativeLandscapeActive(false);
+  }, []);
+
+  const exitOrientation = useCallback(() => {
+    setOrientationMode('auto');
+    setStageBox(null);
+    if (nativeOrientationLockedRef.current) {
+      unlockNativeOrientation();
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    }
+  }, [unlockNativeOrientation]);
 
   useEffect(() => {
     let createdUrl: string | null = null;
@@ -142,10 +181,15 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     setDropRatePct(null);
     setStalledCount(0);
     setPerfHintDismissed(false);
+    setOrientationMode('auto');
+    setLandscapeAngle(90);
+    setStageBox(null);
+    unlockNativeOrientation();
     prevQualityRef.current = null;
 
     return () => {
       stopDropMonitor();
+      unlockNativeOrientation();
       const el = mediaRef.current ?? activeMediaNodeRef.current;
       if (el) {
         rememberPlaybackPosition(tab.id, el.currentTime, el.duration);
@@ -166,7 +210,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
         audioGraphRef.current = null;
       }
     };
-  }, [tab.id, tab.buffer, tab.blob, tab.streamUrl, mime, stopDropMonitor]);
+  }, [tab.id, tab.buffer, tab.blob, tab.streamUrl, mime, stopDropMonitor, unlockNativeOrientation]);
 
   useEffect(() => {
     if (!isVideo || !tab.blob) {
@@ -192,7 +236,90 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     }
   }, [speed, loop, mediaSrc]);
 
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement && nativeOrientationLockedRef.current) {
+        unlockNativeOrientation();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, [unlockNativeOrientation]);
+
+  useEffect(() => {
+    if (orientationMode !== 'landscape-overlay') return;
+    const onResize = () => {
+      if (window.innerWidth > window.innerHeight) {
+        setOrientationMode('auto');
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [orientationMode]);
+
+  useEffect(() => {
+    if (orientationMode !== 'inline-rotated') return;
+    const stageEl = videoStageRef.current;
+    if (!stageEl || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width <= 0 || height <= 0) return;
+      setStageBox((prev) =>
+        prev && Math.abs(prev.w - width) <= 0.5 && Math.abs(prev.h - height) <= 0.5
+          ? prev
+          : { w: width, h: height }
+      );
+    });
+    observer.observe(stageEl);
+    return () => observer.disconnect();
+  }, [orientationMode]);
+
+  const handleToggleOrientation = useCallback(async () => {
+    if (orientationMode !== 'auto' || nativeOrientationLockedRef.current) {
+      exitOrientation();
+      return;
+    }
+    const isPortrait = window.innerHeight > window.innerWidth;
+    if (isPortrait) {
+      const stageEl = videoStageRef.current;
+      if (!isAppleMobile && stageEl && typeof stageEl.requestFullscreen === 'function') {
+        const orient = window.screen?.orientation as LockableScreenOrientation | undefined;
+        if (typeof orient?.lock === 'function') {
+          try {
+            await stageEl.requestFullscreen();
+            await orient.lock('landscape');
+            nativeOrientationLockedRef.current = true;
+            setNativeLandscapeActive(true);
+            return;
+          } catch {
+            if (document.fullscreenElement === stageEl) {
+              void document.exitFullscreen().catch(() => {});
+            }
+          }
+        }
+      }
+      setLandscapeAngle(90);
+      setOrientationMode('landscape-overlay');
+      return;
+    }
+
+    const rect = videoStageRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      setStageBox({ w: rect.width, h: rect.height });
+    }
+    setLandscapeAngle(90);
+    setOrientationMode('inline-rotated');
+  }, [exitOrientation, isAppleMobile, orientationMode]);
+
+  const handleFlipAngle = useCallback(() => {
+    setLandscapeAngle((prev) => (prev === 90 ? -90 : 90));
+  }, []);
+
   const handleFullscreen = useCallback(() => {
+    setOrientationMode('auto');
+    setStageBox(null);
     const el = (mediaRef.current ?? activeMediaNodeRef.current) as
       | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
       | null;
@@ -269,11 +396,17 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
         el.muted = !el.muted;
       } else if (isVideo && (e.key === 'f' || e.key === 'F')) {
         handleFullscreen();
+      } else if (isVideo && (e.key === 'r' || e.key === 'R')) {
+        e.preventDefault();
+        void handleToggleOrientation();
+      } else if (isVideo && e.key === 'Escape' && isOrientationActive) {
+        e.preventDefault();
+        exitOrientation();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isVideo, handleFullscreen]);
+  }, [isVideo, isOrientationActive, handleFullscreen, handleToggleOrientation, exitOrientation]);
 
   const startDropMonitor = () => {
     if (!isVideo || highFrameDrop || perfHintDismissed) return;
@@ -415,6 +548,26 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     onNotify(`Downloaded ${tab.name}`);
   };
 
+  const stageClass = [
+    'dv-video-stage',
+    orientationMode === 'landscape-overlay' ? 'is-landscape-overlay' : '',
+    orientationMode === 'inline-rotated' ? 'is-inline-rotated' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const frameClass = [
+    'dv-video-rotate-frame',
+    orientationMode !== 'auto' ? (landscapeAngle === 90 ? 'is-rot-90' : 'is-rot-neg90') : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const frameStyle =
+    orientationMode === 'inline-rotated' && stageBox
+      ? { width: `${stageBox.h}px`, height: `${stageBox.w}px` }
+      : undefined;
+
   return (
     <div className="dv-media-wrap">
       <div className="dv-toolbar">
@@ -511,15 +664,27 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
             </>
           )}
           {isVideo && (
-            <button
-              type="button"
-              className="dv-btn dv-btn--icon"
-              onClick={handleFullscreen}
-              aria-label="Fullscreen"
-              title="Fullscreen / iOS native player (F)"
-            >
-              <Maximize2 size={13} />
-            </button>
+            <>
+              <button
+                type="button"
+                className={`dv-btn dv-btn--icon ${isOrientationActive ? 'is-active' : ''}`}
+                onClick={() => void handleToggleOrientation()}
+                aria-label="Switch landscape and portrait"
+                aria-pressed={isOrientationActive}
+                title="Switch landscape / portrait (R)"
+              >
+                <RotateCw size={13} />
+              </button>
+              <button
+                type="button"
+                className="dv-btn dv-btn--icon"
+                onClick={handleFullscreen}
+                aria-label="Fullscreen"
+                title="Fullscreen / iOS native player (F)"
+              >
+                <Maximize2 size={13} />
+              </button>
+            </>
           )}
           <button type="button" className="dv-btn" onClick={handleDownload}>
             <Download size={13} />
@@ -571,43 +736,105 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
         )}
 
       {isVideo ? (
-        <div className="dv-video-stage">
-          {mediaSrc && (
-            <video
-              ref={handleMediaRef}
-              className="dv-video-el"
-              src={mediaSrc}
-              controls
-              playsInline
-              preload={shouldUseMetadataPreload ? 'metadata' : 'auto'}
-              onPlay={startDropMonitor}
-              onPause={stopDropMonitor}
-              onEnded={stopDropMonitor}
-              onWaiting={(e) => {
-                const v = e.currentTarget;
-                if (!v.paused && !v.seeking) {
-                  setStalledCount((c) => c + 1);
-                }
-              }}
-              onLoadedMetadata={(e) => {
-                const v = e.currentTarget;
-                if (Number.isFinite(v.duration)) {
-                  setDuration(v.duration);
-                  const savedPos = playbackPositionCache.get(tab.id);
-                  if (savedPos !== undefined && savedPos > 0.5 && savedPos < v.duration - 0.5) {
-                    v.currentTime = savedPos;
+        <div ref={videoStageRef} className={stageClass}>
+          <div className={frameClass} style={frameStyle}>
+            {mediaSrc && (
+              <video
+                ref={handleMediaRef}
+                className="dv-video-el"
+                src={mediaSrc}
+                controls
+                playsInline
+                preload={shouldUseMetadataPreload ? 'metadata' : 'auto'}
+                onPlay={startDropMonitor}
+                onPause={stopDropMonitor}
+                onEnded={stopDropMonitor}
+                onWaiting={(e) => {
+                  const v = e.currentTarget;
+                  if (!v.paused && !v.seeking) {
+                    setStalledCount((c) => c + 1);
                   }
+                }}
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  if (Number.isFinite(v.duration)) {
+                    setDuration(v.duration);
+                    const savedPos = playbackPositionCache.get(tab.id);
+                    if (savedPos !== undefined && savedPos > 0.5 && savedPos < v.duration - 0.5) {
+                      v.currentTime = savedPos;
+                    }
+                  }
+                  if (v.videoWidth && v.videoHeight) {
+                    setDims({ w: v.videoWidth, h: v.videoHeight });
+                  }
+                }}
+                onError={() =>
+                  setMediaError(
+                    `Your browser could not decode ${tab.name}. Download the file to play it locally.`
+                  )
                 }
-                if (v.videoWidth && v.videoHeight) {
-                  setDims({ w: v.videoWidth, h: v.videoHeight });
-                }
-              }}
-              onError={() =>
-                setMediaError(
-                  `Your browser could not decode ${tab.name}. Download the file to play it locally.`
-                )
-              }
-            />
+              />
+            )}
+            {orientationMode === 'landscape-overlay' && (
+              <div className="dv-video-orient-hud">
+                <button
+                  type="button"
+                  className="dv-video-orient-pill"
+                  onClick={handleFlipAngle}
+                  aria-label="Flip orientation"
+                  title="Flip 180°"
+                >
+                  <RotateCw size={13} />
+                  <span>180°</span>
+                </button>
+                <button
+                  type="button"
+                  className="dv-video-orient-pill"
+                  onClick={exitOrientation}
+                  aria-label="Return to portrait"
+                  title="Return to portrait (Esc)"
+                >
+                  <RotateCcw size={13} />
+                  <span>Portrait</span>
+                </button>
+              </div>
+            )}
+          </div>
+          {orientationMode === 'auto' && !nativeLandscapeActive && (
+            <button
+              type="button"
+              className="dv-video-stage-orient-btn"
+              onClick={() => void handleToggleOrientation()}
+              aria-label="Switch landscape and portrait"
+              title="Switch landscape / portrait (R)"
+            >
+              <RotateCw size={13} />
+              <span>Rotate</span>
+            </button>
+          )}
+          {orientationMode === 'inline-rotated' && (
+            <div className="dv-video-orient-hud">
+              <button
+                type="button"
+                className="dv-video-orient-pill"
+                onClick={handleFlipAngle}
+                aria-label="Flip orientation"
+                title="Flip 180°"
+              >
+                <RotateCw size={13} />
+                <span>180°</span>
+              </button>
+              <button
+                type="button"
+                className="dv-video-orient-pill"
+                onClick={exitOrientation}
+                aria-label="Reset orientation"
+                title="Reset orientation (Esc)"
+              >
+                <RotateCcw size={13} />
+                <span>Reset</span>
+              </button>
+            </div>
           )}
         </div>
       ) : (

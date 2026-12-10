@@ -413,6 +413,7 @@
 }
 
 .dv-video-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -421,6 +422,119 @@
   padding: 0;
   background: #000000;
   overflow: hidden;
+}
+
+.dv-video-rotate-frame {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dv-video-stage.is-landscape-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 95;
+  background: #000000;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+
+.dv-video-stage.is-landscape-overlay .dv-video-rotate-frame {
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  height: 100dvw;
+  flex-shrink: 0;
+  position: relative;
+  box-sizing: border-box;
+  transform-origin: center center;
+}
+
+.dv-video-stage.is-landscape-overlay .dv-video-rotate-frame.is-rot-90 {
+  transform: rotate(90deg);
+  padding: env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px) env(safe-area-inset-top, 0px);
+}
+
+.dv-video-stage.is-landscape-overlay .dv-video-rotate-frame.is-rot-neg90 {
+  transform: rotate(-90deg);
+  padding: env(safe-area-inset-left, 0px) env(safe-area-inset-top, 0px)
+    env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px);
+}
+
+.dv-video-stage.is-inline-rotated .dv-video-rotate-frame {
+  flex-shrink: 0;
+  transform-origin: center center;
+}
+
+.dv-video-stage.is-inline-rotated .dv-video-rotate-frame.is-rot-90 {
+  transform: rotate(90deg);
+}
+
+.dv-video-stage.is-inline-rotated .dv-video-rotate-frame.is-rot-neg90 {
+  transform: rotate(-90deg);
+}
+
+.dv-video-orient-hud {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dv-video-stage.is-landscape-overlay .dv-video-rotate-frame.is-rot-90 .dv-video-orient-hud {
+  top: calc(12px + env(safe-area-inset-right, 0px));
+  right: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.dv-video-stage.is-landscape-overlay .dv-video-rotate-frame.is-rot-neg90 .dv-video-orient-hud {
+  top: calc(12px + env(safe-area-inset-left, 0px));
+  right: calc(12px + env(safe-area-inset-top, 0px));
+}
+
+.dv-video-orient-pill,
+.dv-video-stage-orient-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: rgba(15, 18, 24, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f4f6fa;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dv-video-orient-pill:hover,
+.dv-video-stage-orient-btn:hover {
+  background: rgba(15, 18, 24, 0.88);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.dv-video-stage-orient-btn {
+  display: none;
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+}
+
+@media (max-width: 768px), (hover: none) and (pointer: coarse) {
+  .dv-video-stage-orient-btn {
+    display: inline-flex;
+  }
 }
 
 .dv-video-el {
