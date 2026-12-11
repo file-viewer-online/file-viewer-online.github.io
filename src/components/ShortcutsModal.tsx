@@ -22,6 +22,7 @@ const SHORTCUT_GROUPS: Array<{
       { label: 'Focus search in active viewer', keys: ['/'] },
       { label: 'Jump to next / previous match', keys: ['Enter', 'Shift+Enter'] },
       { label: 'Previous / next open tab', keys: ['Alt', '[ / ]'] },
+      { label: 'Previous / next file in folder (← / → for images)', keys: ['Alt', '← / →'] },
       { label: 'Hide / show header & toolbar (Focus mode)', keys: ['Shift+F', 'Esc'] },
       { label: 'Show this shortcuts guide', keys: ['?'] },
     ],

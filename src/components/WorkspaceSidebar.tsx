@@ -191,6 +191,22 @@ export function WorkspaceSidebar({
     }
   }, [sidebarOpen, effectivePane, rows.length, rowVirtualizer]);
 
+  const lastScrolledPathRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!activeFilePath) {
+      lastScrolledPathRef.current = null;
+      return;
+    }
+    if (!sidebarOpen || effectivePane !== 'files') return;
+    if (lastScrolledPathRef.current === activeFilePath) return;
+    const idx = rows.findIndex((r) => r.kind === 'file' && r.entry.path === activeFilePath);
+    if (idx !== -1) {
+      lastScrolledPathRef.current = activeFilePath;
+      rowVirtualizer.scrollToIndex(idx, { align: 'auto' });
+    }
+  }, [activeFilePath, sidebarOpen, effectivePane, rows, rowVirtualizer]);
+
   const toggleDir = (path: string) => {
     setExpandedDirs((prev) => {
       const next = new Set(prev);

@@ -452,3 +452,69 @@
     display: none;
   }
 }
+
+/* Floating previous / next file navigation buttons in folder stage */
+.dv-ws-nav-btn {
+  position: absolute;
+  top: calc(50% + 22px);
+  transform: translateY(-50%);
+  z-index: 16;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-primary);
+  opacity: 0.58;
+  cursor: pointer;
+  transition: opacity 140ms ease, background-color 140ms ease, transform 100ms ease, border-color 140ms ease;
+}
+
+.dv-ws-nav-btn.is-prev {
+  left: 16px;
+}
+
+.dv-ws-nav-btn.is-next {
+  right: 20px;
+}
+
+.dv-ws-nav-btn:hover:not(:disabled),
+.dv-ws-nav-btn:focus-visible:not(:disabled) {
+  opacity: 1;
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dv-ws-nav-btn:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.95);
+}
+
+.dv-ws-nav-btn:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+
+.dv-app.is-header-hidden .dv-ws-nav-btn {
+  top: 50%;
+}
+
+@media (max-width: 640px) {
+  .dv-ws-nav-btn {
+    width: 34px;
+    height: 34px;
+    opacity: 0.54;
+  }
+
+  .dv-ws-nav-btn.is-prev {
+    left: 8px;
+  }
+
+  .dv-ws-nav-btn.is-next {
+    right: 8px;
+  }
+}

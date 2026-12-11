@@ -548,3 +548,20 @@ export function flattenWorkspaceTree(
   walk(root, 0);
   return out;
 }
+
+export function listWorkspaceFilesInTreeOrder(entries: WorkspaceFileEntry[]): WorkspaceFileEntry[] {
+  if (entries.length === 0) return [];
+  const root = buildWorkspaceTree(entries);
+  const ordered: WorkspaceFileEntry[] = [];
+  const walk = (node: WorkspaceTreeFolder) => {
+    const folders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
+    for (const folder of folders) {
+      walk(folder);
+    }
+    for (const file of node.files) {
+      ordered.push(file);
+    }
+  };
+  walk(root);
+  return ordered;
+}

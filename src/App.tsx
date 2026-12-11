@@ -11,7 +11,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react';
-import { AlertTriangle, FolderOpen, PanelTopOpen, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, FolderOpen, PanelTopOpen, X } from 'lucide-react';
 import { DropOverlay } from './components/DropOverlay';
 import { LandingView } from './components/LandingView';
 import { Toast } from './components/Toast';
@@ -43,6 +43,7 @@ import {
   buildWorkspaceFromDrop,
   buildWorkspaceFromFileList,
   extractDroppedEntriesSync,
+  listWorkspaceFilesInTreeOrder,
   MAX_WORKSPACE_FILES,
   openDirectoryFromPicker,
   supportsDirectorySelection,
@@ -1052,6 +1053,37 @@ export default function App() {
     return () => window.removeEventListener('paste', onPaste);
   }, [openFiles, openBufferAsTab, notify]);
 
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  const orderedWorkspaceFiles = useMemo(
+    () => (workspace ? listWorkspaceFilesInTreeOrder(workspace.entries) : []),
+    [workspace]
+  );
+
+  const activeWorkspaceIdx = useMemo(
+    () =>
+      !activeTab?.workspacePath || orderedWorkspaceFiles.length === 0
+        ? -1
+        : orderedWorkspaceFiles.findIndex((e) => e.path === activeTab.workspacePath),
+    [activeTab, orderedWorkspaceFiles]
+  );
+
+  const prevWorkspaceEntry = activeWorkspaceIdx > 0 ? orderedWorkspaceFiles[activeWorkspaceIdx - 1] : null;
+  const nextWorkspaceEntry =
+    activeWorkspaceIdx >= 0 && activeWorkspaceIdx < orderedWorkspaceFiles.length - 1
+      ? orderedWorkspaceFiles[activeWorkspaceIdx + 1]
+      : null;
+
+  const stepWorkspaceFile = useCallback(
+    (delta: -1 | 1) => {
+      if (activeWorkspaceIdx < 0) return;
+      const nextIdx = activeWorkspaceIdx + delta;
+      if (nextIdx < 0 || nextIdx >= orderedWorkspaceFiles.length) return;
+      void openWorkspaceFile(orderedWorkspaceFiles[nextIdx], false);
+    },
+    [activeWorkspaceIdx, orderedWorkspaceFiles, openWorkspaceFile]
+  );
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1099,6 +1131,26 @@ export default function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
+      if (
+        !isTyping &&
+        !paletteOpen &&
+        !shortcutsOpen &&
+        pendingLargeFiles.length === 0 &&
+        workspace !== null &&
+        activeWorkspaceIdx !== -1 &&
+        orderedWorkspaceFiles.length > 1 &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      ) {
+        if (e.altKey || activeTab?.kind === 'image' || activeTab?.kind === 'psd') {
+          e.preventDefault();
+          stepWorkspaceFile(e.key === 'ArrowRight' ? 1 : -1);
+          return;
+        }
+      }
+
       if (!isTyping && e.key === '?') {
         e.preventDefault();
         setPaletteOpen(false);
@@ -1136,7 +1188,21 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [triggerFilePicker, triggerFolderPicker, workspace, tabs, activeTabId, headerHidden, paletteOpen, shortcutsOpen, pendingLargeFiles.length]);
+  }, [
+    triggerFilePicker,
+    triggerFolderPicker,
+    workspace,
+    tabs,
+    activeTabId,
+    activeTab?.kind,
+    activeWorkspaceIdx,
+    orderedWorkspaceFiles.length,
+    stepWorkspaceFile,
+    headerHidden,
+    paletteOpen,
+    shortcutsOpen,
+    pendingLargeFiles.length,
+  ]);
 
   useEffect(() => {
     if (!activeTabId && headerHidden) {
@@ -1144,7 +1210,6 @@ export default function App() {
     }
   }, [activeTabId, headerHidden]);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const isFocusMode = headerHidden && activeTab !== null;
 
   const renderViewer = (tab: OpenFileTab) => {
@@ -1361,6 +1426,39 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+              )}
+
+              {activeTab && activeWorkspaceIdx !== -1 && orderedWorkspaceFiles.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="dv-ws-nav-btn is-prev"
+                    disabled={!prevWorkspaceEntry}
+                    onClick={() => stepWorkspaceFile(-1)}
+                    aria-label="Previous file in folder"
+                    title={
+                      prevWorkspaceEntry
+                        ? `Previous: ${prevWorkspaceEntry.name} (${activeWorkspaceIdx} / ${orderedWorkspaceFiles.length}) — Alt+←`
+                        : 'First file in folder'
+                    }
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    className="dv-ws-nav-btn is-next"
+                    disabled={!nextWorkspaceEntry}
+                    onClick={() => stepWorkspaceFile(1)}
+                    aria-label="Next file in folder"
+                    title={
+                      nextWorkspaceEntry
+                        ? `Next: ${nextWorkspaceEntry.name} (${activeWorkspaceIdx + 2} / ${orderedWorkspaceFiles.length}) — Alt+→`
+                        : 'Last file in folder'
+                    }
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                </>
               )}
             </div>
           ) : !activeTab ? (
