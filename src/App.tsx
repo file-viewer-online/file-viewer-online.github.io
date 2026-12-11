@@ -43,8 +43,7 @@ import {
   buildWorkspaceFromDrop,
   buildWorkspaceFromFileList,
   extractDroppedEntriesSync,
-  listWorkspaceFilesInTreeOrder,
-  MAX_WORKSPACE_FILES,
+  listWorkspaceNavTargets,
   openDirectoryFromPicker,
   supportsDirectorySelection,
   type WorkspaceFileEntry,
@@ -423,6 +422,27 @@ export default function App() {
     setWsSidebarOpen(false);
   }, []);
 
+  const activeWorkspaceId = workspace?.id ?? null;
+  const activeWorkspaceSubscribe = workspace?.subscribe;
+  const activeWorkspaceDispose = workspace?.dispose;
+
+  useEffect(() => {
+    if (!activeWorkspaceId || !activeWorkspaceSubscribe) return;
+    const unsubscribe = activeWorkspaceSubscribe((nextSnapshot) => {
+      setWorkspace((curr) => (curr && curr.id === nextSnapshot.id ? nextSnapshot : curr));
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [activeWorkspaceId, activeWorkspaceSubscribe]);
+
+  useEffect(() => {
+    if (!activeWorkspaceId || !activeWorkspaceDispose) return;
+    return () => {
+      activeWorkspaceDispose();
+    };
+  }, [activeWorkspaceId, activeWorkspaceDispose]);
+
   const activateWorkspaceFolder = useCallback(
     (folder: WorkspaceFolder) => {
       wsOpenSeqRef.current += 1;
@@ -447,8 +467,12 @@ export default function App() {
           : '';
       if (folder.truncated) {
         notify(
-          `Opened folder "${folder.rootName}" (showing first ${formatNumber(MAX_WORKSPACE_FILES)} files${skippedPart})`,
+          `Opened folder "${folder.rootName}" (showing first ${formatNumber(folder.entries.length)} files${skippedPart})`,
           'warn'
+        );
+      } else if (folder.indexing) {
+        notify(
+          `Opened folder "${folder.rootName}"${skippedPart ? ` (${skippedPart.slice(2)})` : ''}`
         );
       } else {
         notify(
@@ -1055,33 +1079,51 @@ export default function App() {
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
-  const orderedWorkspaceFiles = useMemo(
-    () => (workspace ? listWorkspaceFilesInTreeOrder(workspace.entries) : []),
-    [workspace]
+  const workspaceNavTargets = useMemo(
+    () =>
+      workspace && activeTab?.workspacePath
+        ? listWorkspaceNavTargets(workspace.treeRoot)
+        : [],
+    [workspace, activeTab]
   );
 
   const activeWorkspaceIdx = useMemo(
     () =>
-      !activeTab?.workspacePath || orderedWorkspaceFiles.length === 0
+      !activeTab?.workspacePath || workspaceNavTargets.length === 0
         ? -1
-        : orderedWorkspaceFiles.findIndex((e) => e.path === activeTab.workspacePath),
-    [activeTab, orderedWorkspaceFiles]
+        : workspaceNavTargets.findIndex(
+            (t) => t.kind === 'file' && t.entry.path === activeTab.workspacePath
+          ),
+    [activeTab, workspaceNavTargets]
   );
 
-  const prevWorkspaceEntry = activeWorkspaceIdx > 0 ? orderedWorkspaceFiles[activeWorkspaceIdx - 1] : null;
-  const nextWorkspaceEntry =
-    activeWorkspaceIdx >= 0 && activeWorkspaceIdx < orderedWorkspaceFiles.length - 1
-      ? orderedWorkspaceFiles[activeWorkspaceIdx + 1]
+  const prevNavTarget = activeWorkspaceIdx > 0 ? workspaceNavTargets[activeWorkspaceIdx - 1] : null;
+  const nextNavTarget =
+    activeWorkspaceIdx >= 0 && activeWorkspaceIdx < workspaceNavTargets.length - 1
+      ? workspaceNavTargets[activeWorkspaceIdx + 1]
       : null;
 
   const stepWorkspaceFile = useCallback(
-    (delta: -1 | 1) => {
-      if (activeWorkspaceIdx < 0) return;
-      const nextIdx = activeWorkspaceIdx + delta;
-      if (nextIdx < 0 || nextIdx >= orderedWorkspaceFiles.length) return;
-      void openWorkspaceFile(orderedWorkspaceFiles[nextIdx], false);
+    async (delta: -1 | 1) => {
+      if (!workspace || !activeTab?.workspacePath) return;
+      let currentSnap = workspace;
+      for (let hop = 0; hop < 24; hop += 1) {
+        const targets = listWorkspaceNavTargets(currentSnap.treeRoot);
+        const idx = targets.findIndex(
+          (t) => t.kind === 'file' && t.entry.path === activeTab.workspacePath
+        );
+        if (idx < 0) return;
+        const candidate = targets[idx + delta];
+        if (!candidate) return;
+        if (candidate.kind === 'file') {
+          await openWorkspaceFile(candidate.entry, false);
+          return;
+        }
+        if (!currentSnap.loadDirectory) return;
+        currentSnap = await currentSnap.loadDirectory(candidate.path);
+      }
     },
-    [activeWorkspaceIdx, orderedWorkspaceFiles, openWorkspaceFile]
+    [workspace, activeTab, openWorkspaceFile]
   );
 
   // Global keyboard shortcuts
@@ -1138,7 +1180,7 @@ export default function App() {
         pendingLargeFiles.length === 0 &&
         workspace !== null &&
         activeWorkspaceIdx !== -1 &&
-        orderedWorkspaceFiles.length > 1 &&
+        workspaceNavTargets.length > 1 &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.shiftKey &&
@@ -1146,7 +1188,7 @@ export default function App() {
       ) {
         if (e.altKey || activeTab?.kind === 'image' || activeTab?.kind === 'psd') {
           e.preventDefault();
-          stepWorkspaceFile(e.key === 'ArrowRight' ? 1 : -1);
+          void stepWorkspaceFile(e.key === 'ArrowRight' ? 1 : -1);
           return;
         }
       }
@@ -1196,7 +1238,7 @@ export default function App() {
     activeTabId,
     activeTab?.kind,
     activeWorkspaceIdx,
-    orderedWorkspaceFiles.length,
+    workspaceNavTargets.length,
     stepWorkspaceFile,
     headerHidden,
     paletteOpen,
@@ -1391,7 +1433,11 @@ export default function App() {
                     <FolderOpen size={28} className="dv-ws-empty-icon" aria-hidden="true" />
                     <h2 className="dv-ws-empty-title">{workspace.rootName}</h2>
                     <p className="dv-ws-empty-sub">
-                      {formatNumber(workspace.entries.length)} local file(s) ready. Select any file from the Files rail to preview, or double-click to pin a tab.
+                      {workspace.indexing
+                        ? `Indexing subfolders… ${formatNumber(workspace.entries.length)} file(s) discovered so far. Browse folders on the left right away.`
+                        : workspace.entries.length === 0 && workspace.dirCount > 0
+                        ? `${formatNumber(workspace.dirCount)} subfolder(s) ready. Expand a folder in the Files rail to browse.`
+                        : `${formatNumber(workspace.entries.length)}${workspace.hasUnloadedDirs ? '+' : ''} local file(s) ready. Select any file from the Files rail to preview, or double-click to pin a tab.`}
                     </p>
                     {workspace.entries.length > 0 && (
                       <div className="dv-ws-quick-list">
@@ -1428,18 +1474,22 @@ export default function App() {
                 </div>
               )}
 
-              {activeTab && activeWorkspaceIdx !== -1 && orderedWorkspaceFiles.length > 1 && (
+              {activeTab && activeWorkspaceIdx !== -1 && workspaceNavTargets.length > 1 && (
                 <>
                   <button
                     type="button"
                     className="dv-ws-nav-btn is-prev"
-                    disabled={!prevWorkspaceEntry}
-                    onClick={() => stepWorkspaceFile(-1)}
+                    disabled={!prevNavTarget}
+                    onClick={() => void stepWorkspaceFile(-1)}
                     aria-label="Previous file in folder"
                     title={
-                      prevWorkspaceEntry
-                        ? `Previous: ${prevWorkspaceEntry.name} (${activeWorkspaceIdx} / ${orderedWorkspaceFiles.length}) — Alt+←`
-                        : 'First file in folder'
+                      !prevNavTarget
+                        ? 'First file in folder'
+                        : prevNavTarget.kind === 'unloaded-dir'
+                        ? `Previous folder: ${prevNavTarget.path} — Alt+←`
+                        : !workspace.indexing && !workspace.hasUnloadedDirs
+                        ? `Previous: ${prevNavTarget.entry.name} (${activeWorkspaceIdx} / ${workspaceNavTargets.length}) — Alt+←`
+                        : `Previous: ${prevNavTarget.entry.name} — Alt+←`
                     }
                   >
                     <ChevronLeft size={20} />
@@ -1447,13 +1497,17 @@ export default function App() {
                   <button
                     type="button"
                     className="dv-ws-nav-btn is-next"
-                    disabled={!nextWorkspaceEntry}
-                    onClick={() => stepWorkspaceFile(1)}
+                    disabled={!nextNavTarget}
+                    onClick={() => void stepWorkspaceFile(1)}
                     aria-label="Next file in folder"
                     title={
-                      nextWorkspaceEntry
-                        ? `Next: ${nextWorkspaceEntry.name} (${activeWorkspaceIdx + 2} / ${orderedWorkspaceFiles.length}) — Alt+→`
-                        : 'Last file in folder'
+                      !nextNavTarget
+                        ? 'Last file in folder'
+                        : nextNavTarget.kind === 'unloaded-dir'
+                        ? `Next folder: ${nextNavTarget.path} — Alt+→`
+                        : !workspace.indexing && !workspace.hasUnloadedDirs
+                        ? `Next: ${nextNavTarget.entry.name} (${activeWorkspaceIdx + 2} / ${workspaceNavTargets.length}) — Alt+→`
+                        : `Next: ${nextNavTarget.entry.name} — Alt+→`
                     }
                   >
                     <ChevronRight size={20} />

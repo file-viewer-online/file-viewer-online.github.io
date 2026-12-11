@@ -15,6 +15,7 @@ import {
   Folder,
   FolderOpen,
   Image as ImageIcon,
+  Loader2,
   MapPin,
   MoreVertical,
   Music,
@@ -31,10 +32,11 @@ import {
 } from 'react';
 import type { FileKind } from '../types';
 import {
-  buildWorkspaceTree,
   collectAllDirPaths,
   collectAncestorDirPaths,
+  collectUnloadedDirPaths,
   flattenWorkspaceTree,
+  type DirectoryLoadState,
   type WorkspaceFileEntry,
   type WorkspaceFolder,
 } from '../utils/folderWorkspace';
@@ -125,26 +127,35 @@ export function WorkspaceSidebar({
 
   const treeScrollRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const initializedFolderIdRef = useRef<string | null>(null);
 
-  const treeRoot = useMemo(() => buildWorkspaceTree(folder.entries), [folder.entries]);
+  const treeRoot = folder.treeRoot;
 
-  // Reset expansion state on new folder
+  // Reset expansion state once per opened folder (ignore progressive background BFS updates)
   useEffect(() => {
+    if (initializedFolderIdRef.current === folder.id) return;
+    initializedFolderIdRef.current = folder.id;
     setFilterQuery('');
     const topDirs = new Set<string>();
-    if (treeRoot.folders.size <= 8) {
-      for (const f of treeRoot.folders.values()) {
+    if (folder.treeRoot.sortedFolders.length <= 8) {
+      for (const f of folder.treeRoot.sortedFolders) {
         topDirs.add(f.path);
+        if (f.loadState === 'unloaded') {
+          void folder.loadDirectory?.(f.path);
+        }
       }
     }
     setExpandedDirs(topDirs);
-  }, [folder.id, treeRoot]);
+  }, [folder]);
 
   // Auto-expand ancestors of active file
   useEffect(() => {
     if (!activeFilePath) return;
     const ancestors = collectAncestorDirPaths(activeFilePath);
     if (ancestors.length === 0) return;
+    for (const dir of ancestors) {
+      void folder.loadDirectory?.(dir);
+    }
     setExpandedDirs((prev) => {
       let changed = false;
       for (const dir of ancestors) {
@@ -158,7 +169,7 @@ export function WorkspaceSidebar({
       for (const dir of ancestors) next.add(dir);
       return next;
     });
-  }, [activeFilePath]);
+  }, [activeFilePath, folder]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -207,7 +218,11 @@ export function WorkspaceSidebar({
     }
   }, [activeFilePath, sidebarOpen, effectivePane, rows, rowVirtualizer]);
 
-  const toggleDir = (path: string) => {
+  const toggleDir = (path: string, loadState: DirectoryLoadState) => {
+    const willExpand = !expandedDirs.has(path);
+    if (willExpand && loadState === 'unloaded') {
+      void folder.loadDirectory?.(path);
+    }
     setExpandedDirs((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
@@ -345,7 +360,24 @@ export function WorkspaceSidebar({
           <div className="dv-ws-root-row" ref={menuRef} title={folder.rootName}>
             <FolderOpen size={14} className="dv-ws-icon" aria-hidden="true" />
             <span className="dv-ws-root-name">{folder.rootName}</span>
-            <span className="dv-ws-root-count">{formatNumber(folder.entries.length)}</span>
+            <span
+              className="dv-ws-root-count"
+              title={
+                folder.indexing
+                  ? `Indexing subfolders… (${formatNumber(folder.entries.length)} files discovered so far)`
+                  : folder.hasUnloadedDirs
+                  ? `${formatNumber(folder.entries.length)}+ files indexed (expand deeper folders to load on demand)`
+                  : `${formatNumber(folder.entries.length)} files`
+              }
+            >
+              {folder.indexing && (
+                <Loader2 size={11} className="dv-ws-spin" aria-hidden="true" />
+              )}
+              <span>
+                {formatNumber(folder.entries.length)}
+                {folder.indexing || folder.hasUnloadedDirs ? '+' : ''}
+              </span>
+            </span>
             <button
               type="button"
               className={`dv-ws-root-menu-btn ${menuOpen ? 'is-open' : ''}`}
@@ -365,6 +397,11 @@ export function WorkspaceSidebar({
                   className="dv-ws-menu-item"
                   onClick={() => {
                     setExpandedDirs(collectAllDirPaths(treeRoot));
+                    if (folder.loadDirectory) {
+                      for (const unloadedPath of collectUnloadedDirPaths(treeRoot, 64)) {
+                        void folder.loadDirectory(unloadedPath);
+                      }
+                    }
                     setMenuOpen(false);
                   }}
                 >
@@ -381,6 +418,19 @@ export function WorkspaceSidebar({
                 >
                   Collapse all folders
                 </button>
+                {folder.hasUnloadedDirs && !folder.indexing && folder.continueIndexing && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="dv-ws-menu-item"
+                    onClick={() => {
+                      folder.continueIndexing?.();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    Index remaining subfolders
+                  </button>
+                )}
                 <div className="dv-ws-menu-sep" />
                 <button
                   type="button"
@@ -412,7 +462,11 @@ export function WorkspaceSidebar({
             {rows.length === 0 ? (
               <div className="dv-ws-empty-tree">
                 {filterQuery.trim()
-                  ? 'No files match this filter.'
+                  ? folder.indexing
+                    ? 'Searching subfolders…'
+                    : 'No files match this filter.'
+                  : folder.indexing
+                  ? 'Loading folder contents…'
                   : 'This folder contains no files.'}
               </div>
             ) : (
@@ -424,30 +478,59 @@ export function WorkspaceSidebar({
                   const row = rows[vRow.index];
                   if (!row) return null;
 
+                  if (row.kind === 'empty') {
+                    return (
+                      <div
+                        key={row.id}
+                        className="dv-ws-row is-empty"
+                        style={{
+                          height: vRow.size,
+                          transform: `translateY(${vRow.start}px)`,
+                          paddingLeft: 24 + row.depth * 14,
+                        }}
+                      >
+                        <span className="dv-ws-row-label">Empty folder</span>
+                      </div>
+                    );
+                  }
+
                   if (row.kind === 'folder') {
                     const isOpen = expandedDirs.has(row.path);
+                    const folderTitle =
+                      row.loadState === 'loading'
+                        ? `${row.path} (loading…)`
+                        : row.loadState === 'unloaded'
+                        ? `${row.path} (click to load)`
+                        : `${row.path} (${formatNumber(row.fileCount)} files)`;
                     return (
                       <div
                         key={row.id}
                         role="button"
                         tabIndex={0}
+                        aria-expanded={isOpen}
                         className="dv-ws-row is-folder"
                         style={{
                           height: vRow.size,
                           transform: `translateY(${vRow.start}px)`,
                           paddingLeft: 10 + row.depth * 14,
                         }}
-                        onClick={() => toggleDir(row.path)}
+                        onClick={() => toggleDir(row.path, row.loadState)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            toggleDir(row.path);
+                            toggleDir(row.path, row.loadState);
                           }
                         }}
-                        title={`${row.path} (${row.fileCount} files)`}
+                        title={folderTitle}
                       >
                         <span className="dv-ws-caret">
-                          {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                          {row.loadState === 'loading' ? (
+                            <Loader2 size={11} className="dv-ws-spin" aria-hidden="true" />
+                          ) : isOpen ? (
+                            <ChevronDown size={12} />
+                          ) : (
+                            <ChevronRight size={12} />
+                          )}
                         </span>
                         {isOpen ? (
                           <FolderOpen size={14} className="dv-ws-icon" aria-hidden="true" />
