@@ -30,7 +30,8 @@ import type {
   ToastTone,
   ViewerProps,
 } from './types';
-import { detectFileKind, sniffTextKind } from './utils/fileDetect';
+import { isLikelyBinaryBytes } from './utils/binaryInspector';
+import { detectFileKind, isMpegTsMagicBytes, sniffTextKind } from './utils/fileDetect';
 import {
   isMediaExt,
   isZeroCopyStreamingExt,
@@ -50,6 +51,7 @@ import {
   type WorkspaceFolder,
 } from './utils/folderWorkspace';
 import { formatBytes, formatNumber } from './utils/formatBytes';
+import { releaseActiveMedia, restoreActiveMedia } from './utils/mediaTeardown';
 import { purgeLegacySessionStorage } from './utils/sessionStore';
 
 const CHUNK_RELOAD_KEY = 'fvo-chunk-reload-ts';
@@ -147,15 +149,31 @@ const ShortcutsModal = lazyWithRetry(() =>
 const THEME_STORAGE_KEY = 'fvo-theme';
 const HEADER_SNIFF_BYTES = 65536;
 
-interface ErrorBoundaryState {
-  error: Error | null;
+interface ErrorBoundaryProps {
+  resetKey?: string;
+  children: ReactNode;
 }
 
-class ViewerErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null };
+interface ErrorBoundaryState {
+  error: Error | null;
+  prevResetKey?: string;
+}
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+class ViewerErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { error: null, prevResetKey: this.props.resetKey };
+
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error };
+  }
+
+  static getDerivedStateFromProps(
+    props: ErrorBoundaryProps,
+    state: ErrorBoundaryState
+  ): Partial<ErrorBoundaryState> | null {
+    if (props.resetKey !== state.prevResetKey) {
+      return { error: null, prevResetKey: props.resetKey };
+    }
+    return null;
   }
 
   render() {
@@ -294,7 +312,28 @@ export default function App() {
   const tabsRef = useRef<OpenFileTab[]>(tabs);
   tabsRef.current = tabs;
   const wsOpenSeqRef = useRef(0);
+  const wsStepSeqRef = useRef(0);
+  const workspaceRef = useRef<WorkspaceFolder | null>(workspace);
+  workspaceRef.current = workspace;
+  const [loadingWorkspacePath, setLoadingWorkspacePath] = useState<string | null>(null);
+  const loadingWorkspacePathRef = useRef<string | null>(null);
+  loadingWorkspacePathRef.current = loadingWorkspacePath;
+  const inFlightOpenRef = useRef<{ path: string; pin: boolean; seq: number } | null>(null);
+  const mediaBusyRef = useRef(false);
+  const fileOpenBusyRef = useRef(false);
   const canSelectDirectory = useMemo(() => supportsDirectorySelection(), []);
+
+  const syncWorkspaceIndexingPause = useCallback(() => {
+    workspaceRef.current?.setIndexingPaused?.(mediaBusyRef.current || fileOpenBusyRef.current);
+  }, []);
+
+  const handleMediaBusyChange = useCallback(
+    (busy: boolean) => {
+      mediaBusyRef.current = busy;
+      syncWorkspaceIndexingPause();
+    },
+    [syncWorkspaceIndexingPause]
+  );
 
   const notify = useCallback((message: string, tone: ToastTone = 'info') => {
     setToast({ message, tone });
@@ -325,6 +364,7 @@ export default function App() {
 
   const openBufferAsTab = useCallback(
     (name: string, buffer: ArrayBuffer, size?: number) => {
+      releaseActiveMedia();
       const { kind, detectedEncoding } = detectFileKind(name, buffer);
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const newTab: OpenFileTab = {
@@ -346,6 +386,7 @@ export default function App() {
 
   const openBlobAsTab = useCallback(
     (name: string, blob: Blob, headBuffer: ArrayBuffer) => {
+      releaseActiveMedia();
       const { kind, detectedEncoding } = detectFileKind(name, headBuffer);
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const newTab: OpenFileTab = {
@@ -368,6 +409,7 @@ export default function App() {
 
   const openStreamUrlAsTab = useCallback(
     (name: string, streamUrl: string, headBuffer: ArrayBuffer, size: number) => {
+      releaseActiveMedia();
       const { kind, detectedEncoding } = detectFileKind(name, headBuffer);
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const newTab: OpenFileTab = {
@@ -445,7 +487,12 @@ export default function App() {
 
   const activateWorkspaceFolder = useCallback(
     (folder: WorkspaceFolder) => {
+      releaseActiveMedia();
       wsOpenSeqRef.current += 1;
+      wsStepSeqRef.current += 1;
+      inFlightOpenRef.current = null;
+      fileOpenBusyRef.current = false;
+      setLoadingWorkspacePath(null);
       setTabs((prev) => {
         const kept = prev.filter((t) => !t.workspacePath);
         setActiveTabId((currActive) => {
@@ -457,6 +504,7 @@ export default function App() {
         return kept;
       });
       setWorkspace(folder);
+      folder.setIndexingPaused?.(mediaBusyRef.current);
       setWsSidebarOpen(true);
       setWsActivePane('files');
       setWsContentSlot(null);
@@ -484,7 +532,12 @@ export default function App() {
   );
 
   const closeWorkspaceFolder = useCallback(() => {
+    releaseActiveMedia();
     wsOpenSeqRef.current += 1;
+    wsStepSeqRef.current += 1;
+    inFlightOpenRef.current = null;
+    fileOpenBusyRef.current = false;
+    setLoadingWorkspacePath(null);
     setTabs((prev) => {
       const kept = prev.filter((t) => !t.workspacePath);
       setActiveTabId((currActive) => {
@@ -524,21 +577,57 @@ export default function App() {
     async (entry: WorkspaceFileEntry, pin = false, allowWarn = false) => {
       const existing = tabsRef.current.find((t) => t.workspacePath === entry.path);
       if (existing) {
+        if (existing.id !== activeTabId) {
+          releaseActiveMedia();
+        }
+        wsOpenSeqRef.current += 1;
+        wsStepSeqRef.current += 1;
+        inFlightOpenRef.current = null;
+        setLoadingWorkspacePath(null);
+        fileOpenBusyRef.current = false;
+        syncWorkspaceIndexingPause();
         if (pin && existing.isPreview) {
           setTabs((prev) =>
             prev.map((t) => (t.id === existing.id ? { ...t, isPreview: false } : t))
           );
         }
         setActiveTabId(existing.id);
+        if (existing.id === activeTabId) {
+          restoreActiveMedia();
+        }
         return;
       }
 
+      if (inFlightOpenRef.current && inFlightOpenRef.current.path === entry.path) {
+        if (pin) {
+          inFlightOpenRef.current.pin = true;
+        }
+        return;
+      }
+
+      releaseActiveMedia();
       const seq = ++wsOpenSeqRef.current;
+      wsStepSeqRef.current += 1;
+      inFlightOpenRef.current = { path: entry.path, pin, seq };
+      fileOpenBusyRef.current = true;
+      syncWorkspaceIndexingPause();
+      setLoadingWorkspacePath(entry.path);
+      let switchedTab = false;
+
       try {
         const file = await entry.getFile();
         if (seq !== wsOpenSeqRef.current) return;
 
-        const preCheck = validateFilePreRead(file.name, file.size);
+        let preCategoryOverride: 'binary' | undefined;
+        if (file.name.toLowerCase().endsWith('.ts') && file.size > 0) {
+          const tsProbe = new Uint8Array(await file.slice(0, 512).arrayBuffer());
+          if (seq !== wsOpenSeqRef.current) return;
+          if (isMpegTsMagicBytes(tsProbe) || isLikelyBinaryBytes(tsProbe)) {
+            preCategoryOverride = 'binary';
+          }
+        }
+
+        const preCheck = validateFilePreRead(file.name, file.size, preCategoryOverride);
         if (preCheck.status === 'block') {
           notify(`Skipped ${entry.path}: ${preCheck.reason}`, 'warn');
           return;
@@ -546,12 +635,18 @@ export default function App() {
         if (preCheck.status === 'warn' && !allowWarn) {
           setPendingLargeFiles((prev) => [
             ...prev,
-            { file, reason: preCheck.reason, workspacePath: entry.path, pin },
+            {
+              file,
+              reason: preCheck.reason,
+              workspacePath: entry.path,
+              pin: inFlightOpenRef.current?.seq === seq ? inFlightOpenRef.current.pin : pin,
+            },
           ]);
           return;
         }
 
-        const headBuf = await file.slice(0, HEADER_SNIFF_BYTES).arrayBuffer();
+        const sniffBytes = isMediaExt(file.name) ? 4096 : HEADER_SNIFF_BYTES;
+        const headBuf = await file.slice(0, sniffBytes).arrayBuffer();
         if (seq !== wsOpenSeqRef.current) return;
 
         const headCheck = validateFileHeader(file.name, new Uint8Array(headBuf));
@@ -572,13 +667,17 @@ export default function App() {
         const buffer = shouldStreamBlob ? new ArrayBuffer(0) : await file.arrayBuffer();
         if (seq !== wsOpenSeqRef.current) return;
 
+        const effectivePin =
+          inFlightOpenRef.current?.seq === seq ? inFlightOpenRef.current.pin : pin;
+
         const dup = tabsRef.current.find((t) => t.workspacePath === entry.path);
         if (dup) {
-          if (pin && dup.isPreview) {
+          if (effectivePin && dup.isPreview) {
             setTabs((prev) =>
               prev.map((t) => (t.id === dup.id ? { ...t, isPreview: false } : t))
             );
           }
+          switchedTab = true;
           setActiveTabId(dup.id);
           return;
         }
@@ -596,11 +695,11 @@ export default function App() {
           detectedEncoding,
           addedAt: Date.now(),
           workspacePath: entry.path,
-          isPreview: !pin,
+          isPreview: !effectivePin,
         };
 
         setTabs((prev) => {
-          if (!pin) {
+          if (!effectivePin) {
             const previewIdx = prev.findIndex((t) => t.isPreview);
             if (previewIdx !== -1) {
               const next = [...prev];
@@ -610,12 +709,25 @@ export default function App() {
           }
           return [...prev, newTab];
         });
+        switchedTab = true;
         setActiveTabId(id);
       } catch {
-        notify(`Unable to read ${entry.path}`, 'warn');
+        if (seq === wsOpenSeqRef.current) {
+          notify(`Unable to read ${entry.path}`, 'warn');
+        }
+      } finally {
+        if (seq === wsOpenSeqRef.current) {
+          inFlightOpenRef.current = null;
+          setLoadingWorkspacePath(null);
+          fileOpenBusyRef.current = false;
+          syncWorkspaceIndexingPause();
+          if (!switchedTab) {
+            restoreActiveMedia();
+          }
+        }
       }
     },
-    [notify]
+    [activeTabId, notify, syncWorkspaceIndexingPause]
   );
 
   const wsContextValue = useMemo<WorkspaceSidebarContextValue>(
@@ -661,7 +773,18 @@ export default function App() {
 
       for (let i = 0; i < capped.length; i += 1) {
         const file = capped[i];
-        const preCheck = validateFilePreRead(file.name, file.size);
+        let preCategoryOverride: 'binary' | undefined;
+        if (file.name.toLowerCase().endsWith('.ts') && file.size > 0) {
+          try {
+            const tsProbe = new Uint8Array(await file.slice(0, 512).arrayBuffer());
+            if (isMpegTsMagicBytes(tsProbe) || isLikelyBinaryBytes(tsProbe)) {
+              preCategoryOverride = 'binary';
+            }
+          } catch {
+            // Let the header read below report inaccessible items
+          }
+        }
+        const preCheck = validateFilePreRead(file.name, file.size, preCategoryOverride);
         if (preCheck.status === 'block') {
           skipped.push({ name: file.name, reason: preCheck.reason });
           continue;
@@ -672,7 +795,8 @@ export default function App() {
         }
 
         try {
-          const headBuf = await file.slice(0, HEADER_SNIFF_BYTES).arrayBuffer();
+          const sniffBytes = isMediaExt(file.name) ? 4096 : HEADER_SNIFF_BYTES;
+          const headBuf = await file.slice(0, sniffBytes).arrayBuffer();
           const headCheck = validateFileHeader(file.name, new Uint8Array(headBuf));
           if (headCheck.status === 'block') {
             skipped.push({ name: file.name, reason: headCheck.reason });
@@ -933,8 +1057,21 @@ export default function App() {
     });
   }, [openFiles, notify]);
 
+  const handleSelectTab = useCallback(
+    (id: string | null) => {
+      if (id !== activeTabId) {
+        releaseActiveMedia();
+      }
+      setActiveTabId(id);
+    },
+    [activeTabId]
+  );
+
   const handleCloseTab = useCallback(
     (id: string) => {
+      if (activeTabId === id) {
+        releaseActiveMedia();
+      }
       setTabs((prev) => {
         const idx = prev.findIndex((t) => t.id === id);
         if (idx === -1) return prev;
@@ -950,6 +1087,7 @@ export default function App() {
   );
 
   const handleCloseAllTabs = useCallback(() => {
+    releaseActiveMedia();
     setTabs([]);
     setActiveTabId(null);
   }, []);
@@ -1105,22 +1243,38 @@ export default function App() {
 
   const stepWorkspaceFile = useCallback(
     async (delta: -1 | 1) => {
-      if (!workspace || !activeTab?.workspacePath) return;
+      const anchorPath = loadingWorkspacePathRef.current ?? activeTab?.workspacePath;
+      if (!workspace || !anchorPath) return;
+      const stepSeq = ++wsStepSeqRef.current;
       let currentSnap = workspace;
-      for (let hop = 0; hop < 24; hop += 1) {
-        const targets = listWorkspaceNavTargets(currentSnap.treeRoot);
-        const idx = targets.findIndex(
-          (t) => t.kind === 'file' && t.entry.path === activeTab.workspacePath
-        );
-        if (idx < 0) return;
-        const candidate = targets[idx + delta];
-        if (!candidate) return;
-        if (candidate.kind === 'file') {
-          await openWorkspaceFile(candidate.entry, false);
-          return;
+      let releasedForLoad = false;
+      let opened = false;
+      try {
+        for (let hop = 0; hop < 24; hop += 1) {
+          const targets = listWorkspaceNavTargets(currentSnap.treeRoot);
+          const idx = targets.findIndex(
+            (t) => t.kind === 'file' && t.entry.path === anchorPath
+          );
+          if (idx < 0) return;
+          const candidate = targets[idx + delta];
+          if (!candidate) return;
+          if (candidate.kind === 'file') {
+            opened = true;
+            await openWorkspaceFile(candidate.entry, false);
+            return;
+          }
+          if (!currentSnap.loadDirectory) return;
+          if (!releasedForLoad) {
+            releaseActiveMedia();
+            releasedForLoad = true;
+          }
+          currentSnap = await currentSnap.loadDirectory(candidate.path);
+          if (stepSeq !== wsStepSeqRef.current) return;
         }
-        if (!currentSnap.loadDirectory) return;
-        currentSnap = await currentSnap.loadDirectory(candidate.path);
+      } finally {
+        if (releasedForLoad && !opened && stepSeq === wsStepSeqRef.current) {
+          restoreActiveMedia();
+        }
       }
     },
     [workspace, activeTab, openWorkspaceFile]
@@ -1161,7 +1315,7 @@ export default function App() {
         const delta = e.key === ']' ? 1 : -1;
         const base = curIdx === -1 ? 0 : curIdx;
         const nextIdx = (base + delta + tabs.length) % tabs.length;
-        setActiveTabId(tabs[nextIdx].id);
+        handleSelectTab(tabs[nextIdx].id);
         return;
       }
 
@@ -1240,6 +1394,7 @@ export default function App() {
     activeWorkspaceIdx,
     workspaceNavTargets.length,
     stepWorkspaceFile,
+    handleSelectTab,
     headerHidden,
     paletteOpen,
     shortcutsOpen,
@@ -1262,6 +1417,7 @@ export default function App() {
       onNotify: notify,
       searchInputRef,
       onOpenGeneratedFile: openValidatedBuffer,
+      onMediaBusyChange: handleMediaBusyChange,
     };
 
     switch (tab.kind) {
@@ -1308,8 +1464,9 @@ export default function App() {
       case 'image':
         return <ImageViewer key={tab.id} {...props} />;
       case 'audio':
+        return <MediaViewer key="media-audio" {...props} />;
       case 'video':
-        return <MediaViewer key={tab.id} {...props} />;
+        return <MediaViewer key="media-video" {...props} />;
       case 'record':
         return <RecordViewer key={tab.id} {...props} />;
       case 'code':
@@ -1367,7 +1524,7 @@ export default function App() {
         theme={theme}
         hasWorkspace={workspace !== null}
         workspaceSidebarOpen={wsSidebarOpen}
-        onSelectTab={setActiveTabId}
+        onSelectTab={handleSelectTab}
         onPinTab={handlePinTab}
         onCloseTab={handleCloseTab}
         onOpenPicker={triggerFilePicker}
@@ -1400,6 +1557,7 @@ export default function App() {
             <WorkspaceSidebar
               folder={workspace}
               activeFilePath={activeTab?.workspacePath ?? null}
+              loadingFilePath={loadingWorkspacePath}
               sidebarOpen={wsSidebarOpen}
               activePane={wsActivePane}
               contentSlot={wsContentSlot}
@@ -1415,7 +1573,7 @@ export default function App() {
           {workspace ? (
             <div className="dv-ws-stage">
               {activeTab ? (
-                <ViewerErrorBoundary key={activeTab.id}>
+                <ViewerErrorBoundary resetKey={activeTab.id}>
                   <Suspense
                     fallback={
                       <div className="dv-state-box">
@@ -1527,7 +1685,7 @@ export default function App() {
               loadingSampleId={loadingSampleId}
             />
           ) : (
-            <ViewerErrorBoundary key={activeTab.id}>
+            <ViewerErrorBoundary resetKey={activeTab.id}>
               <Suspense
                 fallback={
                   <div className="dv-state-box">
@@ -1641,7 +1799,7 @@ export default function App() {
             headerHidden={headerHidden}
             workspace={workspace}
             onClose={() => setPaletteOpen(false)}
-            onSelectTab={setActiveTabId}
+            onSelectTab={handleSelectTab}
             onCloseTab={handleCloseTab}
             onCloseAllTabs={handleCloseAllTabs}
             onOpenPicker={triggerFilePicker}

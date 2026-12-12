@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Download,
   Film,
+  Loader2,
   Maximize2,
   Minimize2,
   Music,
@@ -18,17 +19,35 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import VideoOverlayControls from '../components/VideoOverlayControls';
 import type { ViewerProps } from '../types';
 import { getTabBlob } from '../types';
 import { downloadBlob, stripExtension } from '../utils/clipboard';
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes } from '../utils/formatBytes';
-import { sniffMp4VideoCodec, type Mp4CodecInfo } from '../utils/mp4CodecSniff';
+import {
+  registerActiveMediaReleaser,
+  registerActiveMediaRestorer,
+  resetMediaElement,
+  revokeObjectUrlNow,
+  scheduleRevokeObjectUrl,
+} from '../utils/mediaTeardown';
+import {
+  isIsoBmffVideoFile,
+  sniffMp4VideoCodec,
+  type Mp4CodecInfo,
+} from '../utils/mp4CodecSniff';
 
 const SPEEDS = [0.5, 1, 1.25, 1.5, 2] as const;
-const LARGE_MEDIA_PRELOAD_BYTES = 32 * 1024 * 1024;
 
 type LockableScreenOrientation = ScreenOrientation & {
   lock?: (orientation: 'landscape' | 'portrait' | 'any') => Promise<void>;
@@ -44,7 +63,7 @@ function isAppleMobileDevice(): boolean {
 
 const playbackPositionCache = new Map<string, number>();
 
-function rememberPlaybackPosition(tabId: string, timeSec: number, durationSec: number): void {
+function rememberPlaybackPosition(posKey: string, timeSec: number, durationSec: number): void {
   if (
     !Number.isFinite(timeSec) ||
     !Number.isFinite(durationSec) ||
@@ -53,13 +72,13 @@ function rememberPlaybackPosition(tabId: string, timeSec: number, durationSec: n
   ) {
     return;
   }
-  if (playbackPositionCache.has(tabId)) {
-    playbackPositionCache.delete(tabId);
+  if (playbackPositionCache.has(posKey)) {
+    playbackPositionCache.delete(posKey);
   } else if (playbackPositionCache.size >= 40) {
     const oldest = playbackPositionCache.keys().next().value;
     if (oldest !== undefined) playbackPositionCache.delete(oldest);
   }
-  playbackPositionCache.set(tabId, timeSec);
+  playbackPositionCache.set(posKey, timeSec);
 }
 
 function formatDuration(sec: number): string {
@@ -74,20 +93,24 @@ function formatDuration(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export default function MediaViewer({ tab, onNotify }: ViewerProps) {
+const MediaViewer = memo(function MediaViewer({
+  tab,
+  onNotify,
+  onMediaBusyChange,
+}: ViewerProps) {
   const isVideo = tab.kind === 'video';
   const mime = useMemo(() => getMimeType(tab.name, tab.kind), [tab.name, tab.kind]);
   const isAppleMobile = useMemo(() => isAppleMobileDevice(), []);
-  const shouldUseMetadataPreload =
-    Boolean(tab.streamUrl) || isAppleMobile || tab.size > LARGE_MEDIA_PRELOAD_BYTES;
+  const posKey = tab.workspacePath ? `ws:${tab.workspacePath}` : tab.id;
 
-  const [mediaSrc, setMediaSrc] = useState('');
   const [speed, setSpeed] = useState<number>(1);
   const [loop, setLoop] = useState(false);
   const [duration, setDuration] = useState<number | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [codecInfo, setCodecInfo] = useState<Mp4CodecInfo | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [isMediaLoading, setIsMediaLoading] = useState(true);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [highFrameDrop, setHighFrameDrop] = useState(false);
   const [dropRatePct, setDropRatePct] = useState<number | null>(null);
   const [stalledCount, setStalledCount] = useState(0);
@@ -119,14 +142,37 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     rafId: number;
   } | null>(null);
 
+  const switchSeqRef = useRef(0);
+  const switchTimerRef = useRef<number | null>(null);
+  const switchRafRef = useRef<number | null>(null);
+  const lastSwitchAtRef = useRef(0);
+  const createdUrlRef = useRef<string | null>(null);
+  const activeSrcRef = useRef<string | null>(null);
+  const activePosKeyRef = useRef<string>(posKey);
+  const codecAbortRef = useRef<AbortController | null>(null);
+  const codecTimerRef = useRef<number | null>(null);
+  const loopRef = useRef(loop);
+  loopRef.current = loop;
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const onMediaBusyChangeRef = useRef(onMediaBusyChange);
+  onMediaBusyChangeRef.current = onMediaBusyChange;
+  const mediaBusyRef = useRef(false);
+
   const isFullscreen = webFullscreen || nativeFullscreen;
   const isOrientationActive = rotationAngle !== 0 || nativeOrientationLocked;
+
+  const setMediaBusy = useCallback((busy: boolean) => {
+    if (mediaBusyRef.current === busy) return;
+    mediaBusyRef.current = busy;
+    onMediaBusyChangeRef.current?.(busy);
+  }, []);
 
   const handleMediaRef = useCallback(
     (node: (HTMLVideoElement & HTMLAudioElement) | null) => {
       mediaRef.current = node;
       if (isVideo) {
-        setVideoElement(node);
+        setVideoElement((prev) => (prev === node ? prev : node));
       }
       if (node) {
         activeMediaNodeRef.current = node;
@@ -154,10 +200,159 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     setNativeOrientationLocked(false);
   }, []);
 
-  useEffect(() => {
-    let createdUrl: string | null = null;
-    let src = '';
+  const cancelPendingLoads = useCallback(() => {
+    if (switchTimerRef.current !== null) {
+      window.clearTimeout(switchTimerRef.current);
+      switchTimerRef.current = null;
+    }
+    if (switchRafRef.current !== null) {
+      window.cancelAnimationFrame(switchRafRef.current);
+      switchRafRef.current = null;
+    }
+    if (codecTimerRef.current !== null) {
+      window.clearTimeout(codecTimerRef.current);
+      codecTimerRef.current = null;
+    }
+    if (codecAbortRef.current) {
+      codecAbortRef.current.abort();
+      codecAbortRef.current = null;
+    }
+  }, []);
 
+  const teardownCurrentMedia = useCallback(
+    (revokeImmediately = false) => {
+      cancelPendingLoads();
+      stopDropMonitor();
+
+      const el = mediaRef.current ?? activeMediaNodeRef.current;
+      if (el && activeSrcRef.current) {
+        rememberPlaybackPosition(activePosKeyRef.current, el.currentTime, el.duration);
+      }
+      activeSrcRef.current = null;
+      resetMediaElement(el);
+
+      if (audioGraphRef.current) {
+        if (audioGraphRef.current.rafId) {
+          window.cancelAnimationFrame(audioGraphRef.current.rafId);
+          audioGraphRef.current.rafId = 0;
+        }
+        const canvas = vizCanvasRef.current;
+        const ctx2d = canvas?.getContext('2d');
+        if (canvas && ctx2d) {
+          ctx2d.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      }
+
+      if (createdUrlRef.current) {
+        const urlToRevoke = createdUrlRef.current;
+        createdUrlRef.current = null;
+        if (revokeImmediately) {
+          revokeObjectUrlNow(urlToRevoke);
+        } else {
+          scheduleRevokeObjectUrl(urlToRevoke, 120);
+        }
+      }
+
+      setMediaBusy(false);
+    },
+    [cancelPendingLoads, stopDropMonitor, setMediaBusy]
+  );
+
+  const scheduleCodecSniff = useCallback(
+    (seq: number, blob: Blob, name: string) => {
+      if (!isVideo || !isIsoBmffVideoFile(name)) return;
+      if (codecTimerRef.current !== null) {
+        window.clearTimeout(codecTimerRef.current);
+        codecTimerRef.current = null;
+      }
+      if (codecAbortRef.current) {
+        codecAbortRef.current.abort();
+        codecAbortRef.current = null;
+      }
+
+      codecTimerRef.current = window.setTimeout(() => {
+        codecTimerRef.current = null;
+        if (seq !== switchSeqRef.current) return;
+        const ctrl = new AbortController();
+        codecAbortRef.current = ctrl;
+        void sniffMp4VideoCodec(blob, ctrl.signal).then((info) => {
+          if (!ctrl.signal.aborted && seq === switchSeqRef.current) {
+            setCodecInfo(info);
+          }
+        });
+      }, 180);
+    },
+    [isVideo]
+  );
+
+  useEffect(() => {
+    const unregisterRelease = registerActiveMediaReleaser(() => {
+      teardownCurrentMedia(false);
+      setIsMediaLoading(true);
+    });
+    const unregisterRestore = registerActiveMediaRestorer(() => {
+      if (
+        !activeSrcRef.current &&
+        switchTimerRef.current === null &&
+        switchRafRef.current === null
+      ) {
+        setReloadNonce((n) => n + 1);
+      }
+    });
+    return () => {
+      unregisterRelease();
+      unregisterRestore();
+    };
+  }, [teardownCurrentMedia]);
+
+  useLayoutEffect(() => {
+    return () => {
+      teardownCurrentMedia(false);
+      unlockNativeOrientation();
+      if (audioGraphRef.current) {
+        if (audioGraphRef.current.rafId) {
+          window.cancelAnimationFrame(audioGraphRef.current.rafId);
+          audioGraphRef.current.rafId = 0;
+        }
+        void audioGraphRef.current.ctx.close().catch(() => {});
+        audioGraphRef.current = null;
+      }
+      activeMediaNodeRef.current = null;
+    };
+  }, [teardownCurrentMedia, unlockNativeOrientation]);
+
+  useLayoutEffect(() => {
+    const seq = ++switchSeqRef.current;
+    teardownCurrentMedia(false);
+
+    setDuration(null);
+    setDims(null);
+    setCodecInfo(null);
+    setMediaError(null);
+    setIsMediaLoading(true);
+    setSpeed(1);
+    speedRef.current = 1;
+    setHighFrameDrop(false);
+    setDropRatePct(null);
+    setStalledCount(0);
+    setPerfHintDismissed(false);
+    prevQualityRef.current = null;
+
+    const inNativeFs = Boolean(
+      videoStageRef.current && document.fullscreenElement === videoStageRef.current
+    );
+    setNativeFullscreen(inNativeFs);
+    if (!inNativeFs) {
+      setWebFullscreen(false);
+      setRotationAngle(0);
+      setStageBox(null);
+      enteredFullscreenViaRotateRef.current = false;
+      nativeFsActiveRef.current = false;
+      nativeFsEnteredAtRef.current = 0;
+      unlockNativeOrientation();
+    }
+
+    let src = '';
     if (tab.streamUrl) {
       src = tab.streamUrl;
     } else if (tab.blob) {
@@ -166,76 +361,65 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
         tab.blob.type && tab.blob.type !== 'application/octet-stream'
           ? tab.blob
           : tab.blob.slice(0, tab.blob.size, mime);
-      createdUrl = URL.createObjectURL(srcBlob);
+      const createdUrl = URL.createObjectURL(srcBlob);
+      createdUrlRef.current = createdUrl;
       src = createdUrl;
     } else {
-      createdUrl = URL.createObjectURL(new Blob([tab.buffer], { type: mime }));
+      const createdUrl = URL.createObjectURL(new Blob([tab.buffer], { type: mime }));
+      createdUrlRef.current = createdUrl;
       src = createdUrl;
     }
 
-    setMediaSrc(src);
-    setDuration(null);
-    setDims(null);
-    setCodecInfo(null);
-    setMediaError(null);
-    setSpeed(1);
-    setHighFrameDrop(false);
-    setDropRatePct(null);
-    setStalledCount(0);
-    setPerfHintDismissed(false);
-    setWebFullscreen(false);
-    setNativeFullscreen(false);
-    setRotationAngle(0);
-    setStageBox(null);
-    enteredFullscreenViaRotateRef.current = false;
-    nativeFsActiveRef.current = false;
-    nativeFsEnteredAtRef.current = 0;
-    unlockNativeOrientation();
-    prevQualityRef.current = null;
-
-    return () => {
-      stopDropMonitor();
-      unlockNativeOrientation();
-      enteredFullscreenViaRotateRef.current = false;
-      nativeFsActiveRef.current = false;
-      nativeFsEnteredAtRef.current = 0;
+    const assignSource = () => {
+      if (seq !== switchSeqRef.current) return;
       const el = mediaRef.current ?? activeMediaNodeRef.current;
-      if (el) {
-        rememberPlaybackPosition(tab.id, el.currentTime, el.duration);
-        // Explicitly tear down the media pipeline so hardware video decoders and frame buffers release immediately
-        el.pause();
-        el.removeAttribute('src');
+      if (!el) return;
+      activeSrcRef.current = src;
+      activePosKeyRef.current = posKey;
+      el.preload = 'metadata';
+      el.playbackRate = speedRef.current;
+      el.loop = loopRef.current;
+      setMediaBusy(true);
+      el.src = src;
+      try {
         el.load();
-        activeMediaNodeRef.current = null;
-      }
-      if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
-      }
-      if (audioGraphRef.current) {
-        if (audioGraphRef.current.rafId) {
-          window.cancelAnimationFrame(audioGraphRef.current.rafId);
-        }
-        void audioGraphRef.current.ctx.close().catch(() => {});
-        audioGraphRef.current = null;
+      } catch {
+        // Ignore load errors during source switch
       }
     };
-  }, [tab.id, tab.buffer, tab.blob, tab.streamUrl, mime, stopDropMonitor, unlockNativeOrientation]);
 
-  useEffect(() => {
-    if (!isVideo || !tab.blob) {
-      setCodecInfo(null);
-      return;
+    const now = performance.now();
+    const rapid = now - lastSwitchAtRef.current < 320;
+    lastSwitchAtRef.current = now;
+
+    if (rapid) {
+      switchTimerRef.current = window.setTimeout(() => {
+        switchTimerRef.current = null;
+        assignSource();
+      }, 80);
+    } else {
+      switchRafRef.current = window.requestAnimationFrame(() => {
+        switchRafRef.current = null;
+        assignSource();
+      });
     }
-    let cancelled = false;
-    void sniffMp4VideoCodec(tab.blob).then((info) => {
-      if (!cancelled) {
-        setCodecInfo(info);
-      }
-    });
+
     return () => {
-      cancelled = true;
+      cancelPendingLoads();
     };
-  }, [isVideo, tab.id, tab.blob]);
+  }, [
+    tab.id,
+    tab.buffer,
+    tab.blob,
+    tab.streamUrl,
+    mime,
+    posKey,
+    reloadNonce,
+    teardownCurrentMedia,
+    cancelPendingLoads,
+    unlockNativeOrientation,
+    setMediaBusy,
+  ]);
 
   useEffect(() => {
     const el = mediaRef.current ?? activeMediaNodeRef.current;
@@ -243,7 +427,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
       el.playbackRate = speed;
       el.loop = loop;
     }
-  }, [speed, loop, mediaSrc]);
+  }, [speed, loop]);
 
   useEffect(() => {
     const onResize = () => {
@@ -442,7 +626,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
 
   const seekBy = (deltaSec: number, pauseFirst = false) => {
     const el = mediaRef.current ?? activeMediaNodeRef.current;
-    if (!el) return;
+    if (!el || !activeSrcRef.current) return;
     if (pauseFirst && !el.paused) el.pause();
     const maxD = Number.isFinite(el.duration) ? el.duration : Infinity;
     const target = Math.max(0, Math.min(maxD, el.currentTime + deltaSec));
@@ -592,7 +776,7 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
         ctx2d.fill();
       }
 
-      if (!el.paused && !el.ended) {
+      if (!el.paused && !el.ended && activeSrcRef.current) {
         g.rafId = window.requestAnimationFrame(draw);
       } else {
         g.rafId = 0;
@@ -652,6 +836,9 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
     downloadBlob(getTabBlob(tab, mime), tab.name, mime);
     onNotify(`Downloaded ${tab.name}`);
   };
+
+  const isCurrentActiveSource = (el: HTMLMediaElement): boolean =>
+    Boolean(activeSrcRef.current && el.getAttribute('src') === activeSrcRef.current);
 
   const stageClass = [
     'dv-video-stage',
@@ -857,43 +1044,77 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
       {isVideo ? (
         <div ref={videoStageRef} className={stageClass}>
           <div className={frameClass} style={frameStyle}>
-            {mediaSrc && (
-              <video
-                ref={handleMediaRef}
-                className="dv-video-el"
-                src={mediaSrc}
-                playsInline
-                preload={shouldUseMetadataPreload ? 'metadata' : 'auto'}
-                onPlay={startDropMonitor}
-                onPause={stopDropMonitor}
-                onEnded={stopDropMonitor}
-                onWaiting={(e) => {
-                  const v = e.currentTarget;
-                  if (!v.paused && !v.seeking) {
-                    setStalledCount((c) => c + 1);
-                  }
-                }}
-                onLoadedMetadata={(e) => {
-                  const v = e.currentTarget;
-                  if (Number.isFinite(v.duration)) {
-                    setDuration(v.duration);
-                    const savedPos = playbackPositionCache.get(tab.id);
-                    if (savedPos !== undefined && savedPos > 0.5 && savedPos < v.duration - 0.5) {
-                      v.currentTime = savedPos;
-                    }
-                  }
-                  if (v.videoWidth && v.videoHeight) {
-                    setDims({ w: v.videoWidth, h: v.videoHeight });
-                  }
-                }}
-                onError={() =>
-                  setMediaError(
-                    `Your browser could not decode ${tab.name}. Download the file to play it locally.`
-                  )
+            <video
+              ref={handleMediaRef}
+              className="dv-video-el"
+              playsInline
+              preload="metadata"
+              onPlay={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setMediaBusy(true);
+                startDropMonitor();
+              }}
+              onPlaying={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setIsMediaLoading(false);
+                setMediaBusy(true);
+              }}
+              onPause={() => {
+                stopDropMonitor();
+                setMediaBusy(false);
+              }}
+              onEnded={() => {
+                stopDropMonitor();
+                setMediaBusy(false);
+              }}
+              onWaiting={(e) => {
+                const v = e.currentTarget;
+                if (isCurrentActiveSource(v) && !v.paused && !v.seeking) {
+                  setStalledCount((c) => c + 1);
                 }
-              />
+              }}
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (!isCurrentActiveSource(v)) return;
+                setIsMediaLoading(false);
+                if (Number.isFinite(v.duration)) {
+                  setDuration(v.duration);
+                  const savedPos = playbackPositionCache.get(activePosKeyRef.current);
+                  if (savedPos !== undefined && savedPos > 0.5 && savedPos < v.duration - 0.5) {
+                    v.currentTime = savedPos;
+                  }
+                }
+                if (v.videoWidth && v.videoHeight) {
+                  setDims({ w: v.videoWidth, h: v.videoHeight });
+                }
+                setMediaBusy(!v.paused && !v.ended);
+                if (tab.blob) {
+                  scheduleCodecSniff(switchSeqRef.current, tab.blob, tab.name);
+                }
+              }}
+              onLoadedData={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setIsMediaLoading(false);
+              }}
+              onCanPlay={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setIsMediaLoading(false);
+              }}
+              onError={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setIsMediaLoading(false);
+                setMediaBusy(false);
+                setMediaError(
+                  `Your browser could not decode ${tab.name}. Download the file to play it locally.`
+                );
+              }}
+            />
+            {isMediaLoading && !mediaError && (
+              <div className="dv-video-loading-overlay" aria-live="polite" aria-label="Loading video">
+                <Loader2 size={24} className="dv-ws-spin" />
+              </div>
             )}
-            {!mediaError && mediaSrc && (
+            {!mediaError && (
               <VideoOverlayControls
                 key={tab.id}
                 videoEl={videoElement}
@@ -925,34 +1146,62 @@ export default function MediaViewer({ tab, onNotify }: ViewerProps) {
                 .join(' · ') || 'Streaming'}
             </div>
             <canvas ref={vizCanvasRef} width={340} height={54} className="dv-audio-viz" />
-            {mediaSrc && (
-              <audio
-                ref={handleMediaRef}
-                className="dv-audio-el"
-                src={mediaSrc}
-                controls
-                preload={shouldUseMetadataPreload ? 'metadata' : 'auto'}
-                onPlay={handleAudioPlay}
-                onLoadedMetadata={(e) => {
-                  const a = e.currentTarget;
-                  if (Number.isFinite(a.duration)) {
-                    setDuration(a.duration);
-                    const savedPos = playbackPositionCache.get(tab.id);
-                    if (savedPos !== undefined && savedPos > 0.5 && savedPos < a.duration - 0.5) {
-                      a.currentTime = savedPos;
-                    }
+            <audio
+              ref={handleMediaRef}
+              className="dv-audio-el"
+              controls
+              preload="metadata"
+              onPlay={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setMediaBusy(true);
+                handleAudioPlay();
+              }}
+              onPlaying={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setIsMediaLoading(false);
+                setMediaBusy(true);
+              }}
+              onPause={() => {
+                setMediaBusy(false);
+              }}
+              onEnded={() => {
+                setMediaBusy(false);
+              }}
+              onLoadedMetadata={(e) => {
+                const a = e.currentTarget;
+                if (!isCurrentActiveSource(a)) return;
+                setIsMediaLoading(false);
+                if (Number.isFinite(a.duration)) {
+                  setDuration(a.duration);
+                  const savedPos = playbackPositionCache.get(activePosKeyRef.current);
+                  if (savedPos !== undefined && savedPos > 0.5 && savedPos < a.duration - 0.5) {
+                    a.currentTime = savedPos;
                   }
-                }}
-                onError={() =>
-                  setMediaError(
-                    `Your browser could not decode ${tab.name}. Download the file to play it locally.`
-                  )
                 }
-              />
-            )}
+                setMediaBusy(!a.paused && !a.ended);
+              }}
+              onLoadedData={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setIsMediaLoading(false);
+              }}
+              onCanPlay={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setIsMediaLoading(false);
+              }}
+              onError={(e) => {
+                if (!isCurrentActiveSource(e.currentTarget)) return;
+                setIsMediaLoading(false);
+                setMediaBusy(false);
+                setMediaError(
+                  `Your browser could not decode ${tab.name}. Download the file to play it locally.`
+                );
+              }}
+            />
           </div>
         </div>
       )}
     </div>
   );
-}
+});
+
+export default MediaViewer;

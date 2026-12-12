@@ -56,6 +56,8 @@ export default function VideoOverlayControls({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
 
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
   const isDraggingRef = useRef(false);
   const hideTimerRef = useRef<number | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
@@ -70,7 +72,7 @@ export default function VideoOverlayControls({
   const scheduleHide = useCallback(
     (forcePlaying?: boolean) => {
       clearHideTimer();
-      const playing = forcePlaying ?? isPlaying;
+      const playing = forcePlaying ?? isPlayingRef.current;
       if (!playing || isDraggingRef.current) return;
       hideTimerRef.current = window.setTimeout(() => {
         if (!isDraggingRef.current) {
@@ -78,7 +80,7 @@ export default function VideoOverlayControls({
         }
       }, 3000);
     },
-    [clearHideTimer, isPlaying]
+    [clearHideTimer]
   );
 
   const revealControls = useCallback(
@@ -147,6 +149,25 @@ export default function VideoOverlayControls({
       setBufferedEnd(readBuffered());
     };
 
+    const onEmptied = () => {
+      isDraggingRef.current = false;
+      setIsDragging(false);
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
+      setBufferedEnd(0);
+      clearHideTimer();
+      setControlsVisible(true);
+    };
+
+    if (!videoEl.getAttribute('src')) {
+      onEmptied();
+    } else {
+      onLoaded();
+      onVolume();
+      onPlayState();
+    }
+
     videoEl.addEventListener('play', onPlayState);
     videoEl.addEventListener('playing', onPlayState);
     videoEl.addEventListener('pause', onPlayState);
@@ -159,6 +180,7 @@ export default function VideoOverlayControls({
     videoEl.addEventListener('volumechange', onVolume);
     videoEl.addEventListener('waiting', onTime);
     videoEl.addEventListener('canplay', onLoaded);
+    videoEl.addEventListener('emptied', onEmptied);
 
     return () => {
       videoEl.removeEventListener('play', onPlayState);
@@ -173,6 +195,7 @@ export default function VideoOverlayControls({
       videoEl.removeEventListener('volumechange', onVolume);
       videoEl.removeEventListener('waiting', onTime);
       videoEl.removeEventListener('canplay', onLoaded);
+      videoEl.removeEventListener('emptied', onEmptied);
     };
   }, [videoEl, clearHideTimer, scheduleHide]);
 

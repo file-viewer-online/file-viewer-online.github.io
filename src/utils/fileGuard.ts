@@ -60,8 +60,8 @@ export function getDynamicLimits(): DynamicLimits {
   return {
     scale: clampScale,
     media: {
-      soft: Math.min(2048 * MB, Math.round(1024 * clampScale) * MB),
-      hard: 4096 * MB,
+      soft: 32 * 1024 * MB,
+      hard: 128 * 1024 * MB,
     },
     pdfImage: {
       soft: Math.min(300 * MB, Math.round(150 * clampScale) * MB),
@@ -175,6 +175,19 @@ const BINARY_EXTS = new Set([
   'nes',
   'gba',
   'nds',
+  'avi',
+  'flv',
+  'f4v',
+  'wmv',
+  'asf',
+  'mpg',
+  'mpeg',
+  'm2ts',
+  'mts',
+  'vob',
+  'rmvb',
+  'rm',
+  'divx',
 ]);
 
 const MEDIA_EXTS = new Set([
@@ -349,8 +362,14 @@ export function isZeroCopyStreamingExt(name: string): boolean {
   return ZERO_COPY_EXTS.has(ext);
 }
 
-function getLimitBandForName(name: string): { band: LimitBand; category: string } {
+function getLimitBandForName(
+  name: string,
+  overrideCategory?: 'binary'
+): { band: LimitBand; category: string } {
   const limits = getDynamicLimits();
+  if (overrideCategory === 'binary') {
+    return { band: limits.binary, category: 'binary files' };
+  }
   const { base, ext } = getBaseAndExt(name);
 
   if (
@@ -377,14 +396,18 @@ function getLimitBandForName(name: string): { band: LimitBand; category: string 
   return { band: limits.textDoc, category: 'text/spreadsheet/document files' };
 }
 
-export function validateFilePreRead(name: string, size: number): FileValidationResult {
+export function validateFilePreRead(
+  name: string,
+  size: number,
+  overrideCategory?: 'binary'
+): FileValidationResult {
   const { base, ext } = getBaseAndExt(name);
 
   if (base === '.ds_store' || ext === 'ds_store') {
     return { status: 'block', reason: 'System metadata files are not supported.' };
   }
 
-  const { band, category } = getLimitBandForName(name);
+  const { band, category } = getLimitBandForName(name, overrideCategory);
   if (size > band.hard) {
     return {
       status: 'block',

@@ -13,8 +13,21 @@ export const MAX_WORKSPACE_FILES = 50_000;
 export const MAX_FILELIST_WORKSPACE_FILES = 100_000;
 
 const INITIAL_AUTO_EXPAND_LIMIT = 8;
-const BFS_BATCH_CONCURRENCY = 6;
-const BFS_EMIT_INTERVAL_MS = 140;
+const SLOW_DISK_INIT_LATENCY_MS = 120;
+
+function getAdaptiveBfsParams(avgDirReadMs: number): {
+  concurrency: number;
+  yieldMs: number;
+  emitMs: number;
+} {
+  if (avgDirReadMs < 40) {
+    return { concurrency: 4, yieldMs: 0, emitMs: 140 };
+  }
+  if (avgDirReadMs < 150) {
+    return { concurrency: 2, yieldMs: 40, emitMs: 250 };
+  }
+  return { concurrency: 1, yieldMs: 120, emitMs: 400 };
+}
 
 export const DEFAULT_IGNORED_DIRS = new Set([
   '.git',
@@ -62,6 +75,7 @@ export interface WorkspaceFolder {
   subscribe?: (listener: (snapshot: WorkspaceFolder) => void) => () => void;
   loadDirectory?: (dirPath: string) => Promise<WorkspaceFolder>;
   continueIndexing?: () => void;
+  setIndexingPaused?: (paused: boolean) => void;
   dispose?: () => void;
 }
 
@@ -286,6 +300,10 @@ export class ProgressiveWorkspaceController {
   private readonly bfsQueue: string[] = [];
   private bfsHead = 0;
   private bfsRunning = false;
+  private paused = false;
+  private bfsLoopId = 0;
+  private avgDirReadMs = 0;
+  private dirReadSamples = 0;
   private truncatedByAutoLimit = false;
 
   private readonly listeners = new Set<(snapshot: WorkspaceFolder) => void>();
@@ -294,6 +312,7 @@ export class ProgressiveWorkspaceController {
   private readonly boundSubscribe: WorkspaceFolder['subscribe'];
   private readonly boundLoadDirectory: NonNullable<WorkspaceFolder['loadDirectory']>;
   private readonly boundContinueIndexing: NonNullable<WorkspaceFolder['continueIndexing']>;
+  private readonly boundSetIndexingPaused: NonNullable<WorkspaceFolder['setIndexingPaused']>;
   private readonly boundDispose: NonNullable<WorkspaceFolder['dispose']>;
 
   constructor(
@@ -316,7 +335,14 @@ export class ProgressiveWorkspaceController {
     };
     this.boundLoadDirectory = (dirPath: string) => this.loadDirectory(dirPath);
     this.boundContinueIndexing = () => this.continueIndexing();
+    this.boundSetIndexingPaused = (paused: boolean) => this.setIndexingPaused(paused);
     this.boundDispose = () => this.dispose();
+  }
+
+  private recordDirReadLatency(ms: number): void {
+    if (!Number.isFinite(ms) || ms < 0) return;
+    this.avgDirReadMs = this.dirReadSamples === 0 ? ms : this.avgDirReadMs * 0.7 + ms * 0.3;
+    this.dirReadSamples += 1;
   }
 
   async initialize(): Promise<WorkspaceFolder> {
@@ -324,24 +350,41 @@ export class ProgressiveWorkspaceController {
 
     const topFolders = this.treeRoot.sortedFolders;
     if (
+      !this.paused &&
       topFolders.length > 0 &&
       topFolders.length <= INITIAL_AUTO_EXPAND_LIMIT &&
-      this.entries.length < this.autoFileLimit
+      this.entries.length < this.autoFileLimit &&
+      this.avgDirReadMs < SLOW_DISK_INIT_LATENCY_MS
     ) {
-      await Promise.all(topFolders.map((f) => this.loadSingleDir(f.path)));
+      for (let i = 0; i < topFolders.length; i += 3) {
+        if (
+          this.disposed ||
+          this.paused ||
+          this.avgDirReadMs >= SLOW_DISK_INIT_LATENCY_MS ||
+          this.entries.length >= this.autoFileLimit
+        ) {
+          break;
+        }
+        const chunk = topFolders.slice(i, i + 3);
+        await Promise.all(chunk.map((f) => this.loadSingleDir(f.path)));
+      }
     }
 
-    const shouldStartBfs = this.hasQueuedBfsWork() && this.entries.length < this.autoFileLimit;
-    if (!shouldStartBfs && this.unloadedSet.size > 0 && this.entries.length >= this.autoFileLimit) {
+    const hasWork = this.hasQueuedBfsWork();
+    if (hasWork && this.entries.length >= this.autoFileLimit && this.unloadedSet.size > 0) {
       this.truncatedByAutoLimit = true;
     }
 
+    const shouldStartBfs = !this.paused && hasWork && this.entries.length < this.autoFileLimit;
+    const loopId = shouldStartBfs ? ++this.bfsLoopId : this.bfsLoopId;
     this.bfsRunning = shouldStartBfs;
     this.rebuildSnapshot();
 
     if (shouldStartBfs) {
       setTimeout(() => {
-        void this.runBackgroundBfs();
+        if (!this.disposed && !this.paused && loopId === this.bfsLoopId) {
+          void this.runBackgroundBfs(loopId);
+        }
       }, 0);
     }
 
@@ -374,10 +417,37 @@ export class ProgressiveWorkspaceController {
     return this.currentSnapshot;
   }
 
+  setIndexingPaused(paused: boolean): void {
+    if (this.disposed || this.paused === paused) {
+      return;
+    }
+    this.paused = paused;
+    if (paused) {
+      this.bfsLoopId += 1;
+      if (this.bfsRunning) {
+        this.bfsRunning = false;
+        this.emitSnapshot();
+      }
+      return;
+    }
+
+    if (!this.bfsRunning && this.hasQueuedBfsWork() && this.entries.length < this.autoFileLimit) {
+      const loopId = ++this.bfsLoopId;
+      this.bfsRunning = true;
+      this.emitSnapshot();
+      setTimeout(() => {
+        if (!this.disposed && !this.paused && loopId === this.bfsLoopId) {
+          void this.runBackgroundBfs(loopId);
+        }
+      }, 60);
+    }
+  }
+
   continueIndexing(): void {
     if (this.disposed || this.bfsRunning || this.unloadedSet.size === 0) {
       return;
     }
+    this.paused = false;
     this.autoFileLimit = this.entries.length + MAX_WORKSPACE_FILES;
     this.truncatedByAutoLimit = false;
 
@@ -391,15 +461,20 @@ export class ProgressiveWorkspaceController {
       }
     }
 
+    const loopId = ++this.bfsLoopId;
     this.bfsRunning = true;
     this.emitSnapshot();
     setTimeout(() => {
-      void this.runBackgroundBfs();
+      if (!this.disposed && !this.paused && loopId === this.bfsLoopId) {
+        void this.runBackgroundBfs(loopId);
+      }
     }, 0);
   }
 
   dispose(): void {
     this.disposed = true;
+    this.paused = true;
+    this.bfsLoopId += 1;
     this.bfsRunning = false;
     this.listeners.clear();
     this.loaders.clear();
@@ -428,12 +503,12 @@ export class ProgressiveWorkspaceController {
     return batch;
   }
 
-  private async runBackgroundBfs(): Promise<void> {
-    if (this.disposed) return;
+  private async runBackgroundBfs(loopId: number): Promise<void> {
+    if (this.disposed || this.paused || loopId !== this.bfsLoopId) return;
     let lastEmit = performance.now();
 
     try {
-      while (!this.disposed) {
+      while (!this.disposed && !this.paused && loopId === this.bfsLoopId) {
         if (this.entries.length >= this.autoFileLimit) {
           if (this.unloadedSet.size > 0) {
             this.truncatedByAutoLimit = true;
@@ -441,24 +516,25 @@ export class ProgressiveWorkspaceController {
           break;
         }
 
-        const batch = this.dequeueNextBfsBatch(BFS_BATCH_CONCURRENCY);
+        const { concurrency, yieldMs, emitMs } = getAdaptiveBfsParams(this.avgDirReadMs);
+        const batch = this.dequeueNextBfsBatch(concurrency);
         if (batch.length === 0) {
           break;
         }
 
         await Promise.all(batch.map((dirPath) => this.loadSingleDir(dirPath)));
-        if (this.disposed) return;
+        if (this.disposed || this.paused || loopId !== this.bfsLoopId) return;
 
         const now = performance.now();
-        if (now - lastEmit >= BFS_EMIT_INTERVAL_MS) {
+        if (now - lastEmit >= emitMs) {
           this.emitSnapshot();
           lastEmit = now;
         }
 
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await new Promise<void>((resolve) => setTimeout(resolve, yieldMs));
       }
     } finally {
-      if (!this.disposed) {
+      if (!this.disposed && loopId === this.bfsLoopId) {
         this.bfsRunning = false;
         if (this.unloadedSet.size === 0) {
           this.truncatedByAutoLimit = false;
@@ -500,10 +576,15 @@ export class ProgressiveWorkspaceController {
 
     const task = (async () => {
       let result: DirectoryChildrenResult;
+      const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       try {
         result = await loader();
       } catch {
         result = { files: [], subdirs: [], skippedIgnoredDirs: [] };
+      }
+      const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt;
+      if (!this.disposed) {
+        this.recordDirReadLatency(elapsedMs);
       }
 
       if (this.disposed) return;
@@ -587,6 +668,7 @@ export class ProgressiveWorkspaceController {
       subscribe: this.boundSubscribe,
       loadDirectory: this.boundLoadDirectory,
       continueIndexing: this.boundContinueIndexing,
+      setIndexingPaused: this.boundSetIndexingPaused,
       dispose: this.boundDispose,
     };
   }

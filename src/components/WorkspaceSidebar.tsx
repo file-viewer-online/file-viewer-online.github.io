@@ -46,6 +46,7 @@ import type { WorkspaceContentSlot } from './WorkspaceSidebarContext';
 interface WorkspaceSidebarProps {
   folder: WorkspaceFolder;
   activeFilePath: string | null;
+  loadingFilePath?: string | null;
   sidebarOpen: boolean;
   activePane: 'files' | 'contents';
   contentSlot: WorkspaceContentSlot | null;
@@ -109,6 +110,7 @@ function renderKindIcon(kind: FileKind) {
 export function WorkspaceSidebar({
   folder,
   activeFilePath,
+  loadingFilePath = null,
   sidebarOpen,
   activePane,
   contentSlot,
@@ -544,6 +546,7 @@ export function WorkspaceSidebar({
 
                   const entry = row.entry;
                   const isActive = activeFilePath === entry.path;
+                  const isLoading = loadingFilePath === entry.path;
                   const isFiltered = filterQuery.trim() !== '';
                   const dirHint = isFiltered && entry.path.includes('/')
                     ? entry.path.slice(0, entry.path.lastIndexOf('/'))
@@ -554,7 +557,9 @@ export function WorkspaceSidebar({
                       key={row.id}
                       role="button"
                       tabIndex={0}
-                      className={`dv-ws-row ${isActive ? 'is-active' : ''}`}
+                      className={`dv-ws-row ${isActive ? 'is-active' : ''} ${
+                        isLoading ? 'is-loading' : ''
+                      }`}
                       style={{
                         height: vRow.size,
                         transform: `translateY(${vRow.start}px)`,
@@ -580,7 +585,11 @@ export function WorkspaceSidebar({
                       }}
                       title={`${entry.path} (click to preview, double-click to pin)`}
                     >
-                      {renderKindIcon(entry.inferredKind)}
+                      {isLoading ? (
+                        <Loader2 size={14} className="dv-ws-icon dv-ws-spin" aria-hidden="true" />
+                      ) : (
+                        renderKindIcon(entry.inferredKind)
+                      )}
                       <span className="dv-ws-row-label">{entry.name}</span>
                       {dirHint && <span className="dv-ws-row-path-sub">{dirHint}</span>}
                     </div>

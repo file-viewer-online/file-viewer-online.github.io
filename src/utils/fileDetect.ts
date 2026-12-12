@@ -834,6 +834,26 @@ const BINARY_ZIP_EXTS = new Set([
   'nupkg',
 ]);
 
+export function isMpegTsMagicBytes(head: Uint8Array): boolean {
+  if (
+    head.length >= 377 &&
+    head[0] === 0x47 &&
+    head[188] === 0x47 &&
+    head[376] === 0x47
+  ) {
+    return true;
+  }
+  if (
+    head.length >= 389 &&
+    head[4] === 0x47 &&
+    head[196] === 0x47 &&
+    head[388] === 0x47
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function detectFileKind(name: string, buffer: ArrayBuffer): {
   kind: FileKind;
   detectedEncoding: string;
@@ -1014,6 +1034,11 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: 'binary', detectedEncoding: sig?.formatName ?? 'RIFF Binary' };
   }
 
+  // MPEG-TS / M2TS transport streams (avoid .ts -> TypeScript code viewer freeze)
+  if (isMpegTsMagicBytes(head)) {
+    return { kind: 'binary', detectedEncoding: 'MPEG-TS Video Stream' };
+  }
+
   // Video, Audio & ISO-BMFF HEIC/HEIF magic bytes
   if (hasBytes(head, [0x1a, 0x45, 0xdf, 0xa3])) {
     return { kind: 'video', detectedEncoding: 'Binary' };
@@ -1176,6 +1201,20 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
             : mapped === 'psd'
             ? 'Photoshop PSD'
             : 'Binary',
+      };
+    }
+    if (
+      (mapped === 'code' ||
+        mapped === 'log' ||
+        mapped === 'markdown' ||
+        mapped === 'subtitle' ||
+        mapped === 'record') &&
+      isLikelyBinaryBytes(head)
+    ) {
+      const sig = detectBinarySignature(head, name);
+      return {
+        kind: 'binary',
+        detectedEncoding: sig?.formatName ?? (ext ? `${ext.toUpperCase()} Binary` : 'Binary'),
       };
     }
     return { kind: mapped, detectedEncoding: detectEncodingLabel(buffer) };

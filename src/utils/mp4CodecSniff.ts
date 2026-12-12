@@ -192,8 +192,20 @@ function classifyCodec(
   };
 }
 
-export async function sniffMp4VideoCodec(blob: Blob): Promise<Mp4CodecInfo | null> {
+export function isIsoBmffVideoFile(name: string): boolean {
+  const base = (name.split('/').pop() ?? name).toLowerCase().trim();
+  const dot = base.lastIndexOf('.');
+  if (dot === -1 || dot === base.length - 1) return true;
+  const ext = base.slice(dot + 1);
+  return ext === 'mp4' || ext === 'mov' || ext === 'm4v' || ext === '3gp' || ext === '3g2';
+}
+
+export async function sniffMp4VideoCodec(
+  blob: Blob,
+  signal?: AbortSignal
+): Promise<Mp4CodecInfo | null> {
   try {
+    if (signal?.aborted) return null;
     const totalSize = blob.size;
     if (!Number.isFinite(totalSize) || totalSize < 16) return null;
 
@@ -203,8 +215,10 @@ export async function sniffMp4VideoCodec(blob: Blob): Promise<Mp4CodecInfo | nul
     let moovSize = 0;
 
     for (let i = 0; i < 64 && offset + 8 <= totalSize; i += 1) {
+      if (signal?.aborted) return null;
       const headEnd = Math.min(totalSize, offset + 16);
       const headBuf = await blob.slice(offset, headEnd).arrayBuffer();
+      if (signal?.aborted) return null;
       if (headBuf.byteLength < 8) return null;
 
       const headBytes = new Uint8Array(headBuf);
@@ -241,12 +255,13 @@ export async function sniffMp4VideoCodec(blob: Blob): Promise<Mp4CodecInfo | nul
       offset += boxSize;
     }
 
-    if (moovOffset < 0 || moovSize < 16 || moovSize > 8 * 1024 * 1024) {
+    if (signal?.aborted || moovOffset < 0 || moovSize < 16 || moovSize > 4 * 1024 * 1024) {
       return null;
     }
 
     const fastStart = !seenMdat;
     const moovBuf = await blob.slice(moovOffset, moovOffset + moovSize).arrayBuffer();
+    if (signal?.aborted) return null;
     const bytes = new Uint8Array(moovBuf);
     const view = new DataView(moovBuf);
 

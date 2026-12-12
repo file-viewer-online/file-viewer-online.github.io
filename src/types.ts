@@ -85,6 +85,7 @@ export interface ViewerProps {
   onNotify: (message: string, tone?: ToastTone) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onOpenGeneratedFile?: (name: string, buffer: ArrayBuffer) => void;
+  onMediaBusyChange?: (busy: boolean) => void;
 }
 
 export interface LaunchFileHandle {
