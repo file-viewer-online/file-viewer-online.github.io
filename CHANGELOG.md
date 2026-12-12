@@ -3,6 +3,38 @@
 All notable refinements, format improvements, and fixes to **File Viewer Online** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] — 2026-12-12
+
+Off-thread WebAssembly HEIC/HEIF image decoding with EXIF metadata, multi-frame bursts, and PNG export, plus deterministic media teardown, persistent `<video>`/`<audio>` reuse, and slow-mount/SMB-friendly folder indexing to eliminate UI freezes during video switching.
+
+### Added
+- **Off-Thread WebAssembly HEIC / HEIF Support (`heicWorker.ts`, `heicDecoder.ts`, `heicDetect.ts`, `ImageViewer.tsx`, `ZipViewer.tsx`)**:
+  - Added client-side `.heic`, `.heif`, and `.hif` decoding powered by `libheif-js` (`1.23.7`) running in a dedicated Web Worker (`heicWorker.ts`), supporting zoom/pan/rotate, multi-frame burst/sequence page stepping, PNG export, and inline preview extraction inside archives (`ZipViewer`).
+  - Extended ISO-BMFF magic-byte detection (`heic`, `heix`, `heim`, `heis`, `hevc`, `hevx`, `mif1`, `msf1`) across `fileDetect.ts`, `binaryInspector.ts`, `manifest.webmanifest`, and `exifParser.ts` (ISO/IEC 23008-12 Annex A.2.1 embedded EXIF parsing).
+- **Deterministic Media Teardown & Recovery (`mediaTeardown.ts`, `MediaViewer.tsx`, `App.tsx`)**:
+  - Added synchronous pre-switch media teardown (`resetMediaElement`: `pause()`, exit Picture-in-Picture, strip `<source>`/`src`/`srcObject`, `load()`, deferred `URL.revokeObjectURL` + `pagehide` flush) and `releaseActiveMedia()` / `restoreActiveMedia()` coordination so aborted, blocked, or boundary switches cleanly recover without leaving stale spinners.
+  - Added non-blocking stage loading feedback (`.dv-video-loading-overlay`) and sidebar per-file loading spinner (`loadingFilePath` in `WorkspaceSidebar`).
+- **MPEG-TS Stream Detection (`fileDetect.ts`, `fileGuard.ts`)**:
+  - Added 188-byte MPEG-TS and 192-byte M2TS sync-byte detection (`isMpegTsMagicBytes`) plus binary-byte guards on text extensions so `.ts` video streams open safely as zero-copy binary streams instead of being parsed into RAM as TypeScript code, while preserving normal TypeScript `.ts` files.
+
+### Changed
+- **Persistent `<video>` / `<audio>` DOM Reuse & Debounced Switching (`MediaViewer.tsx`, `VideoOverlayControls.tsx`, `App.tsx`)**:
+  - Reused persistent `<video>` and `<audio>` elements across same-kind tab/file switches (`key="media-video"` / `key="media-audio"`, `ViewerErrorBoundary` `resetKey={activeTab.id}`, and persistent `AudioContext` across audio track switches) with `preload="metadata"`, `80ms` rapid-switch settling, and active-source event guards.
+  - Added `emptied` event handling and ref-stabilized auto-hide timers in `VideoOverlayControls`.
+- **Deferred & Cancellable MP4 Codec Sniffing (`mp4CodecSniff.ts`, `MediaViewer.tsx`)**:
+  - Deferred ISO-BMFF codec sniffing until after `loadedmetadata` (`scheduleCodecSniff`), lowered the `moov` cap from `8 MB` to `4 MB`, and wired `AbortSignal` checks before/after every `blob.slice().arrayBuffer()` read.
+- **Adaptive Slow-Disk / SMB Folder Indexing (`folderWorkspace.ts`, `App.tsx`)**:
+  - Added EMA directory-read latency tracking to `ProgressiveWorkspaceController`: slow mounts (`>= 120ms`) skip eager top-level subfolder preloading and throttle background BFS concurrency to `1`.
+  - Added `setIndexingPaused(paused)` coordination so background BFS pauses automatically while media is loading/playing or a workspace file is opening without marking the folder `truncated`.
+- **Expanded Media Streaming Guardrails & Legacy NAS Video Extensions (`fileGuard.ts`)**:
+  - Raised zero-copy media soft/hard caps to `32 GB` / `128 GB`, classified legacy NAS video containers (`.avi`, `.flv`, `.wmv`, `.mpg`, `.mpeg`, `.m2ts`, `.mts`, `.vob`, `.rmvb`, `.divx`, etc.) under zero-copy binary limits, and added `overrideCategory` support to `validateFilePreRead`.
+- **Offline Service Worker (`sw.js` v25)**: Updated cache versions through `fvo-shell-v25` / `fvo-assets-v25`.
+
+### Fixed
+- **Eliminated UI Freezes When Switching Mounted / SMB Folder Videos**: Prevented Chromium `WebMediaPlayer` buildup, concurrent SMB directory scans, double-click duplicate `entry.getFile()` calls, and uncancellable header/box reads from stalling playback or locking the interface when rapidly switching network-mounted videos.
+
+---
+
 ## [1.5.0] — 2026-12-12
 
 Folder album navigation with floating Previous/Next controls and arrow-key shortcuts, plus a progressive shallow-first folder workspace engine with on-click lazy subfolder loading and background Breadth-First indexing.
