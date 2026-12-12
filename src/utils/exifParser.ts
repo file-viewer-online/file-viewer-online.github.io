@@ -228,5 +228,48 @@ export function parseExifFromBuffer(buffer: ArrayBuffer): ExifMetadata | null {
     }
   }
 
+  // ISO-BMFF (HEIC / HEIF / AVIF / CR3): scan for embedded Exif DataBlock
+  // Per ISO/IEC 23008-12 Annex A.2.1, Exif item payload starts with 4-byte
+  // big-endian `exif_tiff_header_offset` (commonly 6 with "Exif\0\0", or 0 directly before "II*\0" / "MM\0*").
+  if (
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    const scanLimit = Math.min(bytes.length - 16, 32 * 1024 * 1024);
+    for (let pos = 16; pos <= scanLimit; pos += 1) {
+      if (
+        bytes[pos] === 0x45 &&
+        bytes[pos + 1] === 0x78 &&
+        bytes[pos + 2] === 0x69 &&
+        bytes[pos + 3] === 0x66 &&
+        bytes[pos + 4] === 0x00 &&
+        bytes[pos + 5] === 0x00
+      ) {
+        const parsed = parseTiffBlock(view, bytes, pos + 6);
+        if (parsed) return parsed;
+      }
+      if (
+        ((bytes[pos] === 0x4d &&
+          bytes[pos + 1] === 0x4d &&
+          bytes[pos + 2] === 0x00 &&
+          bytes[pos + 3] === 0x2a) ||
+          (bytes[pos] === 0x49 &&
+            bytes[pos + 1] === 0x49 &&
+            bytes[pos + 2] === 0x2a &&
+            bytes[pos + 3] === 0x00)) &&
+        pos >= 20 &&
+        bytes[pos - 4] === 0x00 &&
+        bytes[pos - 3] === 0x00 &&
+        bytes[pos - 2] === 0x00 &&
+        bytes[pos - 1] === 0x00
+      ) {
+        const parsed = parseTiffBlock(view, bytes, pos);
+        if (parsed) return parsed;
+      }
+    }
+  }
+
   return null;
 }

@@ -1,6 +1,7 @@
 import type { FileKind } from '../types';
 import { detectBinarySignature, isLikelyBinaryBytes } from './binaryInspector';
 import { decodeBuffer, detectEncodingLabel } from './encoding';
+import { isHeicMagicBytes } from './heicDetect';
 
 const EXT_MAP: Record<string, FileKind> = {
   // Spreadsheets & Columnar Tables
@@ -92,7 +93,7 @@ const EXT_MAP: Record<string, FileKind> = {
   qmd: 'markdown',
   rmd: 'markdown',
 
-  // Images, PSD & Camera RAW
+  // Images, PSD, HEIC & Camera RAW
   psd: 'psd',
   png: 'image',
   jpg: 'image',
@@ -102,6 +103,9 @@ const EXT_MAP: Record<string, FileKind> = {
   bmp: 'image',
   ico: 'image',
   avif: 'image',
+  heic: 'image',
+  heif: 'image',
+  hif: 'image',
   svg: 'image',
   tif: 'image',
   tiff: 'image',
@@ -192,8 +196,6 @@ const EXT_MAP: Record<string, FileKind> = {
   sav: 'binary',
   rom: 'binary',
   dwg: 'binary',
-  heic: 'binary',
-  heif: 'binary',
   xlsb: 'binary',
   ppt: 'binary',
   pages: 'binary',
@@ -712,6 +714,11 @@ export function getMimeType(filename: string, kind: FileKind): string {
       return 'image/x-icon';
     case 'avif':
       return 'image/avif';
+    case 'heic':
+      return 'image/heic';
+    case 'heif':
+    case 'hif':
+      return 'image/heif';
     case 'svg':
       return 'image/svg+xml';
     case 'mp3':
@@ -1007,7 +1014,7 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: 'binary', detectedEncoding: sig?.formatName ?? 'RIFF Binary' };
   }
 
-  // Video & Audio magic bytes (HEIC/HEIF -> Binary Inspector)
+  // Video, Audio & ISO-BMFF HEIC/HEIF magic bytes
   if (hasBytes(head, [0x1a, 0x45, 0xdf, 0xa3])) {
     return { kind: 'video', detectedEncoding: 'Binary' };
   }
@@ -1016,12 +1023,13 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     if (
       ext === 'heic' ||
       ext === 'heif' ||
-      major === 'HEIC' ||
-      major === 'HEIX' ||
-      major === 'MIF1' ||
-      major === 'MSF1'
+      ext === 'hif' ||
+      isHeicMagicBytes(head)
     ) {
-      return { kind: 'binary', detectedEncoding: 'HEIC / HEIF Image' };
+      return { kind: 'image', detectedEncoding: 'HEIC / HEIF' };
+    }
+    if (ext === 'avif' || major === 'MIF1' || major === 'MSF1' || major === 'MIAF') {
+      return { kind: 'image', detectedEncoding: 'Binary' };
     }
     if (ext === 'm4a' || major === 'M4A ' || major === 'M4B ') {
       return { kind: 'audio', detectedEncoding: 'Binary' };
@@ -1215,7 +1223,7 @@ export const FORMAT_META: Record<
   uasset: { label: 'Unreal Asset (.uasset/.umap)', shortLabel: 'UE', description: 'Unreal Engine package inspector, thumbnails & dependencies' },
   gpx: { label: 'GPX Route (.gpx)', shortLabel: 'GPX', description: 'GPS tracks, routes, waypoints & elevation profile' },
   psd: { label: 'Photoshop (.psd)', shortLabel: 'PSD', description: 'Photoshop composite preview & layer tree' },
-  image: { label: 'Image / RAW / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, GIF, TIFF, Camera RAW and SVG' },
+  image: { label: 'Image / HEIC / RAW / SVG', shortLabel: 'IMG', description: 'PNG, JPG, WebP, HEIC/HEIF, AVIF, GIF, TIFF, Camera RAW and SVG' },
   audio: { label: 'Audio', shortLabel: 'AUD', description: 'MP3, WAV, OGG, M4A, FLAC and AAC' },
   video: { label: 'Video', shortLabel: 'VID', description: 'MP4, WebM, MKV, MOV and OGV' },
   record: { label: 'Email / Calendar / Contact / MHTML', shortLabel: 'MSG', description: 'EML, MHTML, ICS and VCF structured records' },

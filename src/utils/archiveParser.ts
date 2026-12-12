@@ -160,6 +160,9 @@ export function inferKindFromPath(path: string): FileKind {
     case 'bmp':
     case 'ico':
     case 'avif':
+    case 'heic':
+    case 'heif':
+    case 'hif':
     case 'svg':
     case 'tif':
     case 'tiff':
@@ -245,8 +248,6 @@ export function inferKindFromPath(path: string): FileKind {
     case 'sav':
     case 'rom':
     case 'dwg':
-    case 'heic':
-    case 'heif':
     case 'xlsb':
     case 'ppt':
     case 'pages':

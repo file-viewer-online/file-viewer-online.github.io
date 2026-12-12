@@ -48,7 +48,7 @@ export function LandingView({
             <span className="dv-show-mobile">Tap to open a file</span>
           </p>
           <p className="dv-dropzone-sub">
-            CSV, XLS/XLSX, Parquet, PDF, OFD, DOCX, PPTX, EPUB/MOBI/AZW3, GPX, XMind, PSD, RAW, 3D, Media, Archives &amp; Hex
+            CSV, XLS/XLSX, Parquet, PDF, OFD, DOCX, PPTX, EPUB/MOBI/AZW3, GPX, XMind, HEIC, PSD, RAW, 3D, Media, Archives &amp; Hex
             <br />
             Parsed strictly in-browser — binaries open read-only in Hex Inspector and are never executed.
           </p>
@@ -115,7 +115,7 @@ export function LandingView({
           <li>
             <strong>Safe &amp; local with adaptive guards.</strong> Files are checked by 64 KB
             header signature before decoding, adapting soft/hard size limits to your device memory.
-            PDFs, images, RAW, PSD, media, 3D models, and binary Hex dumps stream directly from{' '}
+            PDFs, images, HEIC, RAW, PSD, media, 3D models, and binary Hex dumps stream directly from{' '}
             <code>Blob</code> storage; executables and unknown binaries are inspected purely
             read-only and never executed.
           </li>
@@ -147,8 +147,8 @@ export function LandingView({
             viewer, Unreal asset inspector, and live font waterfall specimens.
           </li>
           <li>
-            <strong>Images, Audio, Video &amp; Subtitles (.png, .jpg, .webp, .svg, .mp3, .mp4, .mkv, .webm, .srt, .vtt).</strong>{' '}
-            Zoom/pan/rotate image canvas, media playback via zero-copy object URLs, and searchable
+            <strong>Images, HEIC, Audio, Video &amp; Subtitles (.png, .jpg, .webp, .heic, .heif, .avif, .svg, .mp3, .mp4, .mkv, .webm, .srt, .vtt).</strong>{' '}
+            Zoom/pan/rotate image canvas, off-thread WebAssembly HEIC/HEIF decoding with EXIF &amp; PNG export, media playback via zero-copy object URLs, and searchable
             subtitle cue lists.
           </li>
           <li>

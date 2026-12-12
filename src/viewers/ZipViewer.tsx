@@ -316,7 +316,7 @@ export default function ZipViewer({
 
     archiveRef.current
       .extractEntry(selectedEntry.path)
-      .then((buf) => {
+      .then(async (buf) => {
         if (cancelled) return;
         const guard = validateFileBuffer(selectedEntry.baseName, buf);
         if (guard.status === 'block') {
@@ -326,6 +326,18 @@ export default function ZipViewer({
 
         const kind = selectedEntry.inferredKind;
         const ext = (selectedEntry.baseName.split('.').pop() ?? '').toLowerCase();
+
+        if (/^(heic|heif|hif)$/i.test(ext)) {
+          const { decodeHeicToPreviewBlobUrl } = await import('../utils/heicDecoder');
+          const decodedUrl = await decodeHeicToPreviewBlobUrl(buf, selectedEntry.baseName);
+          if (cancelled) {
+            URL.revokeObjectURL(decodedUrl);
+            return;
+          }
+          urlToRevoke = decodedUrl;
+          setPreview({ path: selectedEntry.path, status: 'image', imageUrl: urlToRevoke });
+          return;
+        }
 
         if (kind === 'image' && !/^(tif|tiff|raw|dng|cr2|cr3|nef|arw|orf|raf|rw2|pef|srw)$/i.test(ext)) {
           const mime = getMimeType(selectedEntry.baseName, 'image');

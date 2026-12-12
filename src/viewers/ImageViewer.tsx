@@ -24,6 +24,8 @@ import { copyToClipboard, downloadBlob, stripExtension } from '../utils/clipboar
 import { formatExifOrientation, parseExifFromBuffer, type ExifMetadata } from '../utils/exifParser';
 import { getMimeType } from '../utils/fileDetect';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
+import { decodeHeicOpen, decodeHeicPage } from '../utils/heicDecoder';
+import { isHeicExtension, isHeicMagicBytes } from '../utils/heicDetect';
 import { isRawOrTiffImage } from '../utils/rawImageDecoder';
 import { usePinchPan } from '../utils/usePinchPan';
 
@@ -100,7 +102,11 @@ function formatAspect(w: number, h: number): string {
 export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps) {
   const isSvg = /\.svg$/i.test(tab.name);
   const isRawOrTiff = isRawOrTiffImage(tab.name);
-  const mime = useMemo(() => getMimeType(tab.name, 'image'), [tab.name]);
+  const isHeic = isHeicExtension(tab.name) || tab.detectedEncoding === 'HEIC / HEIF';
+  const mime = useMemo(
+    () => (isHeic && !isHeicExtension(tab.name) ? 'image/heic' : getMimeType(tab.name, 'image')),
+    [tab.name, isHeic]
+  );
 
   const [blobUrl, setBlobUrl] = useState<string>('');
   const [hasBitmapFrame, setHasBitmapFrame] = useState(false);
@@ -110,7 +116,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
   const [pageBusy, setPageBusy] = useState(false);
 
   const [rawNote, setRawNote] = useState<string | null>(null);
-  const [decodingRaw, setDecodingRaw] = useState(isRawOrTiff);
+  const [decodingRaw, setDecodingRaw] = useState(isRawOrTiff || isHeic);
   const [zoomMode, setZoomMode] = useState<'fit' | 'custom'>('fit');
   const [scale, setScale] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -135,6 +141,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
   const bitmapCanvasRef = useRef<HTMLCanvasElement>(null);
   const heldBitmapRef = useRef<ImageBitmap | null>(null);
   const workerRef = useRef<Worker | null>(null);
+  const activeDecoderRef = useRef<'none' | 'tiff' | 'heic'>('none');
   const histCanvasRef = useRef<HTMLCanvasElement>(null);
   const pickSurfaceRef = useRef<{
     canvas: HTMLCanvasElement;
@@ -228,7 +235,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
 
     const blob = getTabBlob(tab, mime);
 
-    if (!isSvg) {
+    if (!isSvg && !isHeic) {
       blob
         .slice(0, 512 * 1024)
         .arrayBuffer()
@@ -238,7 +245,42 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
         .catch(() => {});
     }
 
-    if (isRawOrTiff) {
+    if (isHeic) {
+      activeDecoderRef.current = 'heic';
+      setDecodingRaw(true);
+      setBlobUrl('');
+
+      void decodeHeicOpen(tab.id, blob, tab.name)
+        .then((res) => {
+          if (cancelled || !res) return;
+          if (heldBitmapRef.current) {
+            heldBitmapRef.current.close();
+          }
+          heldBitmapRef.current = res.bitmap;
+          setHasBitmapFrame(true);
+          setNaturalSize({ w: res.width, h: res.height });
+          setPageIndex(res.pageIndex);
+          setPageCount(res.pageCount);
+          setRawNote(res.note);
+          if (res.exif) {
+            setExif(res.exif);
+          }
+          setDecodingRaw(false);
+          setPageBusy(false);
+          setFrameSeq((s) => s + 1);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : `Unable to decode ${tab.name} as HEIC / HEIF.`
+          );
+          setDecodingRaw(false);
+          setPageBusy(false);
+        });
+    } else if (isRawOrTiff) {
+      activeDecoderRef.current = 'tiff';
       setDecodingRaw(true);
       setBlobUrl('');
 
@@ -290,6 +332,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
 
       worker.postMessage({ type: 'open', blob, name: tab.name });
     } else {
+      activeDecoderRef.current = 'none';
       setDecodingRaw(false);
       urlToRevoke = URL.createObjectURL(blob);
       setBlobUrl(urlToRevoke);
@@ -308,7 +351,7 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.id, tab.name, tab.buffer, tab.blob, mime, isRawOrTiff, isSvg]);
+  }, [tab.id, tab.name, tab.buffer, tab.blob, mime, isHeic, isRawOrTiff, isSvg]);
 
   // Paint transferred ImageBitmap onto display <canvas> once mounted
   useEffect(() => {
@@ -327,11 +370,41 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
 
   const requestTiffPage = useCallback(
     (nextPage: number) => {
-      if (!workerRef.current || nextPage < 0 || nextPage >= pageCount) return;
+      if (nextPage < 0 || nextPage >= pageCount) return;
+      if (activeDecoderRef.current === 'heic') {
+        setPageBusy(true);
+        void decodeHeicPage(tab.id, nextPage)
+          .then((res) => {
+            if (!res) {
+              setPageBusy(false);
+              return;
+            }
+            if (heldBitmapRef.current) {
+              heldBitmapRef.current.close();
+            }
+            heldBitmapRef.current = res.bitmap;
+            setHasBitmapFrame(true);
+            setNaturalSize({ w: res.width, h: res.height });
+            setPageIndex(res.pageIndex);
+            setPageCount(res.pageCount);
+            setRawNote(res.note);
+            setPageBusy(false);
+            setFrameSeq((s) => s + 1);
+          })
+          .catch((err: unknown) => {
+            setPageBusy(false);
+            onNotify(
+              err instanceof Error ? err.message : 'Unable to switch HEIC frame',
+              'warn'
+            );
+          });
+        return;
+      }
+      if (!workerRef.current) return;
       setPageBusy(true);
       workerRef.current.postMessage({ type: 'page', pageIndex: nextPage });
     },
-    [pageCount]
+    [pageCount, tab.id, onNotify]
   );
 
   const zoomBy = (factor: number) => {
@@ -800,7 +873,9 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
       {decodingRaw ? (
         <div className="dv-state-box">
           <div className="dv-spinner" />
-          <span>Decoding RAW / TIFF off-thread…</span>
+          <span>
+            {isHeic ? 'Decoding HEIC / HEIF off-thread…' : 'Decoding RAW / TIFF off-thread…'}
+          </span>
         </div>
       ) : loadError ? (
         <div className="dv-state-box">
@@ -880,7 +955,38 @@ export default function ImageViewer({ tab, onChangeKind, onNotify }: ViewerProps
                       buildImageAnalysis(el, el.naturalWidth, el.naturalHeight);
                     }
                   }}
-                  onError={() => setLoadError(`Unable to display ${tab.name} in this browser.`)}
+                  onError={() => {
+                    const rawBlob = getTabBlob(tab, mime);
+                    void rawBlob
+                      .slice(0, 128)
+                      .arrayBuffer()
+                      .then(async (head) => {
+                        if (!isHeicMagicBytes(new Uint8Array(head))) {
+                          setLoadError(`Unable to display ${tab.name} in this browser.`);
+                          return;
+                        }
+                        activeDecoderRef.current = 'heic';
+                        setDecodingRaw(true);
+                        const res = await decodeHeicOpen(tab.id, rawBlob, tab.name);
+                        if (!res) return;
+                        if (heldBitmapRef.current) {
+                          heldBitmapRef.current.close();
+                        }
+                        heldBitmapRef.current = res.bitmap;
+                        setHasBitmapFrame(true);
+                        setNaturalSize({ w: res.width, h: res.height });
+                        setPageIndex(res.pageIndex);
+                        setPageCount(res.pageCount);
+                        setRawNote(res.note);
+                        if (res.exif) setExif(res.exif);
+                        setDecodingRaw(false);
+                        setFrameSeq((s) => s + 1);
+                      })
+                      .catch(() => {
+                        setDecodingRaw(false);
+                        setLoadError(`Unable to display ${tab.name} in this browser.`);
+                      });
+                  }}
                 />
               )
             )}

@@ -567,7 +567,16 @@ export function detectBinarySignature(
         suggestedKind: 'image',
       };
     }
-    if (brand === 'heic' || brand === 'heix' || brand === 'mif1' || brand === 'msf1') {
+    if (
+      brand === 'heic' ||
+      brand === 'heix' ||
+      brand === 'heim' ||
+      brand === 'heis' ||
+      brand === 'hevc' ||
+      brand === 'hevx' ||
+      brand === 'mif1' ||
+      brand === 'msf1'
+    ) {
       return {
         formatName: 'HEIC / HEIF Image',
         category: 'Image',
@@ -575,6 +584,7 @@ export function detectBinarySignature(
         description: `High Efficiency Image Container (brand: ${brand})`,
         matchedOffset: 4,
         matchedHex: formatHexSlice(head, 4, 8),
+        suggestedKind: 'image',
       };
     }
     if (brand === 'm4a ' || brand === 'm4b ') {

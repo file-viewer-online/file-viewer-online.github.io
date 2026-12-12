@@ -501,7 +501,7 @@
   color: var(--text-primary);
   opacity: 0.58;
   cursor: pointer;
-  transition: opacity 140ms ease, background-color 140ms ease, transform 100ms ease, border-color 140ms ease;
+  transition: opacity 140ms ease, background-color 140ms ease, transform 100ms ease, border-color 140ms ease, right 140ms ease;
 }
 
 .dv-ws-nav-btn.is-prev {
@@ -510,6 +510,12 @@
 
 .dv-ws-nav-btn.is-next {
   right: 20px;
+}
+
+@media (min-width: 769px) {
+  .dv-ws-stage:has(.dv-img-inspector) .dv-ws-nav-btn.is-next {
+    right: 280px;
+  }
 }
 
 .dv-ws-nav-btn:hover:not(:disabled),
