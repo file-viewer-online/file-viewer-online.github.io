@@ -3,6 +3,31 @@
 All notable refinements, format improvements, and fixes to **File Viewer Online** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] — 2026-12-12
+
+Folder album navigation with floating Previous/Next controls and arrow-key shortcuts, plus a progressive shallow-first folder workspace engine with on-click lazy subfolder loading and background Breadth-First indexing.
+
+### Added
+- **Floating Folder Previous / Next Navigation & Album Shortcuts (`App.tsx`, `WorkspaceSidebar.tsx`, `ShortcutsModal.tsx`)**:
+  - Added subtle circular Previous (`<`) and Next (`>`) floating stage buttons inside `.dv-ws-stage` whenever a multi-file folder workspace item is active, reusing preview tabs so stepping through photo albums does not spawn extra tabs.
+  - Added keyboard stepping across folder files: `←` / `→` directly switches previous/next files when viewing images or PSDs, and `Alt + ←` / `Alt + →` switches across all file types (documented in the `?` Shortcuts guide).
+  - Synced virtualized `WorkspaceSidebar` scrolling (`scrollToIndex`) and ancestor folder auto-expansion so the active file stays visible as you step across files and subfolders, and automatically lazy-loads unloaded adjacent subfolders on demand during cross-folder stepping (`listWorkspaceNavTargets`).
+- **Progressive Shallow-First Folder Loading & On-Click Lazy Subfolders (`ProgressiveWorkspaceController`, `folderWorkspace.ts`)**:
+  - **Instant Shallow Open**: `showDirectoryPicker()` and folder drag-and-drop now mount immediately after reading only the root directory (and top-level subfolders when `<= 8`), displaying all outer folders and root files within milliseconds instead of blocking on a full recursive scan.
+  - **On-Click Priority Lazy Loading**: Unindexed subfolders retain directory handles (`loadState: 'unloaded' | 'loading' | 'loaded'`) and load immediately on click—preempting the background queue and remaining interactive even past the automatic indexing threshold. Empty subfolders are preserved and display an `Empty folder` row when expanded.
+  - **Background Breadth-First (BFS) Indexing**: Quietly indexes deeper directory levels in strict outer-to-inner BFS batches (`50,000` automatic threshold, with an `Index remaining subfolders` action in the folder menu and automatic cancellation on folder switch/close).
+
+### Changed
+- **Zero-Prestat Drag-and-Drop & Natural Numeric Sorting (`folderWorkspace.ts`)**:
+  - Deferred `FileSystemFileEntry.file()` resolution in drag-and-drop workspaces until a file is actually opened (`getFile()`), eliminating thousands of serial upfront filesystem stat calls during folder drops.
+  - Upgraded directory and file ordering to natural numeric collation (`Intl.Collator` with `numeric: true`, e.g., `photo_2.png` before `photo_10.png`) and raised the `<input webkitdirectory>` fallback ceiling to `100,000` files sorted shallowest-depth-first so outer directories are never truncated.
+- **Offline Service Worker (`sw.js` v23)**: Updated cache versions through `fvo-shell-v23` / `fvo-assets-v23`.
+
+### Fixed
+- **Eliminated Depth-First Folder Truncation**: Replaced the previous `5,000`-file depth-first cutoff—where a single deep subfolder could consume the entire quota and hide subsequent top-level folders—with shallow-first BFS discovery and first-class directory nodes.
+
+---
+
 ## [1.4.0] — 2026-12-10
 
 Typora-style local folder workspace with unified `Files | Contents` sidebar, smooth iPhone/mobile large-video playback, custom player controls with in-fullscreen landscape/portrait rotation, and mobile top-bar & XMind footer polish.
