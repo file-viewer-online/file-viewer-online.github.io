@@ -618,11 +618,13 @@ export default function App() {
         const file = await entry.getFile();
         if (seq !== wsOpenSeqRef.current) return;
 
-        let preCategoryOverride: 'binary' | undefined;
+        let preCategoryOverride: 'binary' | 'media' | undefined;
         if (file.name.toLowerCase().endsWith('.ts') && file.size > 0) {
           const tsProbe = new Uint8Array(await file.slice(0, 512).arrayBuffer());
           if (seq !== wsOpenSeqRef.current) return;
-          if (isMpegTsMagicBytes(tsProbe) || isLikelyBinaryBytes(tsProbe)) {
+          if (isMpegTsMagicBytes(tsProbe)) {
+            preCategoryOverride = 'media';
+          } else if (isLikelyBinaryBytes(tsProbe)) {
             preCategoryOverride = 'binary';
           }
         }
@@ -645,7 +647,8 @@ export default function App() {
           return;
         }
 
-        const sniffBytes = isMediaExt(file.name) ? 4096 : HEADER_SNIFF_BYTES;
+        const sniffBytes =
+          isMediaExt(file.name) || preCategoryOverride === 'media' ? 4096 : HEADER_SNIFF_BYTES;
         const headBuf = await file.slice(0, sniffBytes).arrayBuffer();
         if (seq !== wsOpenSeqRef.current) return;
 
@@ -773,11 +776,13 @@ export default function App() {
 
       for (let i = 0; i < capped.length; i += 1) {
         const file = capped[i];
-        let preCategoryOverride: 'binary' | undefined;
+        let preCategoryOverride: 'binary' | 'media' | undefined;
         if (file.name.toLowerCase().endsWith('.ts') && file.size > 0) {
           try {
             const tsProbe = new Uint8Array(await file.slice(0, 512).arrayBuffer());
-            if (isMpegTsMagicBytes(tsProbe) || isLikelyBinaryBytes(tsProbe)) {
+            if (isMpegTsMagicBytes(tsProbe)) {
+              preCategoryOverride = 'media';
+            } else if (isLikelyBinaryBytes(tsProbe)) {
               preCategoryOverride = 'binary';
             }
           } catch {
@@ -795,7 +800,8 @@ export default function App() {
         }
 
         try {
-          const sniffBytes = isMediaExt(file.name) ? 4096 : HEADER_SNIFF_BYTES;
+          const sniffBytes =
+            isMediaExt(file.name) || preCategoryOverride === 'media' ? 4096 : HEADER_SNIFF_BYTES;
           const headBuf = await file.slice(0, sniffBytes).arrayBuffer();
           const headCheck = validateFileHeader(file.name, new Uint8Array(headBuf));
           if (headCheck.status === 'block') {

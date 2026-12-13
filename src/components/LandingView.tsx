@@ -147,8 +147,8 @@ export function LandingView({
             viewer, Unreal asset inspector, and live font waterfall specimens.
           </li>
           <li>
-            <strong>Images, HEIC, Audio, Video &amp; Subtitles (.png, .jpg, .webp, .heic, .heif, .avif, .svg, .mp3, .mp4, .mkv, .webm, .srt, .vtt).</strong>{' '}
-            Zoom/pan/rotate image canvas, off-thread WebAssembly HEIC/HEIF decoding with EXIF &amp; PNG export, media playback via zero-copy object URLs, and searchable
+            <strong>Images, HEIC, Audio, Video &amp; Subtitles (.png, .jpg, .webp, .heic, .heif, .avif, .svg, .mp3, .mp4, .mkv, .webm, .avi, .ts, .m2ts, .flv, .wmv, .mpg, .vob, .rmvb, .srt, .vtt).</strong>{' '}
+            Zoom/pan/rotate image canvas, off-thread WebAssembly HEIC/HEIF decoding with EXIF &amp; PNG export, multi-format media playback via zero-copy object URLs with pure-JS remux, WebCodecs &amp; WASM fallback, and searchable
             subtitle cue lists.
           </li>
           <li>

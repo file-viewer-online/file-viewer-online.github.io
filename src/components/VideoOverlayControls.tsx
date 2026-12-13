@@ -15,6 +15,11 @@ export interface VideoOverlayControlsProps {
   onToggleOrientation: () => void;
   onFlipAngle: () => void;
   onToggleFullscreen: () => void;
+  onPlay?: () => void;
+  onPause?: () => void;
+  onSeek?: (timeSec: number) => void;
+  durationOverride?: number | null;
+  externalPlayerActive?: boolean;
 }
 
 function formatTime(sec: number): string {
@@ -42,13 +47,22 @@ export default function VideoOverlayControls({
   onToggleOrientation,
   onFlipAngle,
   onToggleFullscreen,
+  onPlay,
+  onPause,
+  onSeek,
+  durationOverride = null,
+  externalPlayerActive = false,
 }: VideoOverlayControlsProps) {
   const [isPlaying, setIsPlaying] = useState(() => (videoEl ? !videoEl.paused && !videoEl.ended : false));
   const [currentTime, setCurrentTime] = useState(() =>
     videoEl && Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0
   );
   const [duration, setDuration] = useState(() =>
-    videoEl && Number.isFinite(videoEl.duration) ? videoEl.duration : 0
+    typeof durationOverride === 'number' && Number.isFinite(durationOverride) && durationOverride > 0
+      ? durationOverride
+      : videoEl && Number.isFinite(videoEl.duration)
+      ? videoEl.duration
+      : 0
   );
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [isMuted, setIsMuted] = useState(() => (videoEl ? videoEl.muted : false));
@@ -59,8 +73,19 @@ export default function VideoOverlayControls({
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
   const isDraggingRef = useRef(false);
+  const dragTargetTimeRef = useRef<number | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const durationOverrideRef = useRef(durationOverride);
+  durationOverrideRef.current = durationOverride;
+  const externalPlayerActiveRef = useRef(externalPlayerActive);
+  externalPlayerActiveRef.current = externalPlayerActive;
+  const onPlayRef = useRef(onPlay);
+  onPlayRef.current = onPlay;
+  const onPauseRef = useRef(onPause);
+  onPauseRef.current = onPause;
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -96,6 +121,16 @@ export default function VideoOverlayControls({
   }, [videoEl]);
 
   useEffect(() => {
+    if (
+      typeof durationOverride === 'number' &&
+      Number.isFinite(durationOverride) &&
+      durationOverride > 0
+    ) {
+      setDuration(durationOverride);
+    }
+  }, [durationOverride]);
+
+  useEffect(() => {
     return () => {
       clearHideTimer();
     };
@@ -113,6 +148,17 @@ export default function VideoOverlayControls({
       }
     };
 
+    const readEffectiveDuration = (): number | null => {
+      const overrideD = durationOverrideRef.current;
+      if (typeof overrideD === 'number' && Number.isFinite(overrideD) && overrideD > 0) {
+        return overrideD;
+      }
+      if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+        return videoEl.duration;
+      }
+      return null;
+    };
+
     const onPlayState = () => {
       const playing = !videoEl.paused && !videoEl.ended;
       setIsPlaying(playing);
@@ -128,8 +174,9 @@ export default function VideoOverlayControls({
       if (!isDraggingRef.current && Number.isFinite(videoEl.currentTime)) {
         setCurrentTime(videoEl.currentTime);
       }
-      if (Number.isFinite(videoEl.duration)) {
-        setDuration(videoEl.duration);
+      const d = readEffectiveDuration();
+      if (d !== null) {
+        setDuration(d);
       }
       setBufferedEnd(readBuffered());
     };
@@ -140,8 +187,9 @@ export default function VideoOverlayControls({
     };
 
     const onLoaded = () => {
-      if (Number.isFinite(videoEl.duration)) {
-        setDuration(videoEl.duration);
+      const d = readEffectiveDuration();
+      if (d !== null) {
+        setDuration(d);
       }
       if (Number.isFinite(videoEl.currentTime)) {
         setCurrentTime(videoEl.currentTime);
@@ -151,6 +199,7 @@ export default function VideoOverlayControls({
 
     const onEmptied = () => {
       isDraggingRef.current = false;
+      dragTargetTimeRef.current = null;
       setIsDragging(false);
       setIsPlaying(false);
       setCurrentTime(0);
@@ -160,7 +209,7 @@ export default function VideoOverlayControls({
       setControlsVisible(true);
     };
 
-    if (!videoEl.getAttribute('src')) {
+    if (!externalPlayerActive && !videoEl.getAttribute('src')) {
       onEmptied();
     } else {
       onLoaded();
@@ -197,16 +246,24 @@ export default function VideoOverlayControls({
       videoEl.removeEventListener('canplay', onLoaded);
       videoEl.removeEventListener('emptied', onEmptied);
     };
-  }, [videoEl, clearHideTimer, scheduleHide]);
+  }, [videoEl, externalPlayerActive, clearHideTimer, scheduleHide]);
 
   const togglePlay = useCallback(() => {
     const el = videoElRef.current;
     if (!el) return;
     if (el.paused || el.ended) {
-      void el.play().catch(() => {});
+      if (onPlayRef.current) {
+        onPlayRef.current();
+      } else {
+        void el.play().catch(() => {});
+      }
       revealControls(true);
     } else {
-      el.pause();
+      if (onPauseRef.current) {
+        onPauseRef.current();
+      } else {
+        el.pause();
+      }
       clearHideTimer();
       setControlsVisible(true);
     }
@@ -239,12 +296,32 @@ export default function VideoOverlayControls({
     return Math.max(0, Math.min(1, raw));
   };
 
-  const seekByRatio = (ratio: number) => {
+  const getEffectiveDuration = (): number => {
+    const overrideD = durationOverrideRef.current;
+    if (typeof overrideD === 'number' && Number.isFinite(overrideD) && overrideD > 0) {
+      return overrideD;
+    }
     const el = videoElRef.current;
-    const d = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+    if (el && Number.isFinite(el.duration) && el.duration > 0) {
+      return el.duration;
+    }
+    return duration;
+  };
+
+  const seekByRatio = (ratio: number, commitExternal = false) => {
+    const el = videoElRef.current;
+    const d = getEffectiveDuration();
     if (!el || !Number.isFinite(d) || d <= 0) return;
     const next = ratio * d;
     setCurrentTime(next);
+    if (externalPlayerActiveRef.current) {
+      dragTargetTimeRef.current = next;
+      if (commitExternal) {
+        dragTargetTimeRef.current = null;
+        onSeekRef.current?.(next);
+      }
+      return;
+    }
     el.currentTime = next;
   };
 
@@ -260,13 +337,13 @@ export default function VideoOverlayControls({
     setIsDragging(true);
     clearHideTimer();
     setControlsVisible(true);
-    seekByRatio(getRatioFromPointer(e.clientX, e.clientY, e.currentTarget));
+    seekByRatio(getRatioFromPointer(e.clientX, e.clientY, e.currentTarget), false);
   };
 
   const handleTrackPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!isDraggingRef.current) return;
     e.stopPropagation();
-    seekByRatio(getRatioFromPointer(e.clientX, e.clientY, e.currentTarget));
+    seekByRatio(getRatioFromPointer(e.clientX, e.clientY, e.currentTarget), false);
   };
 
   const finishTrackDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -281,6 +358,11 @@ export default function VideoOverlayControls({
     }
     isDraggingRef.current = false;
     setIsDragging(false);
+    if (externalPlayerActiveRef.current && dragTargetTimeRef.current !== null) {
+      const target = dragTargetTimeRef.current;
+      dragTargetTimeRef.current = null;
+      onSeekRef.current?.(target);
+    }
     scheduleHide();
   };
 
@@ -386,19 +468,29 @@ export default function VideoOverlayControls({
           onPointerCancel={finishTrackDrag}
           onKeyDown={(e) => {
             const el = videoElRef.current;
-            if (!el || !Number.isFinite(duration) || duration <= 0) return;
+            const effD = getEffectiveDuration();
+            if (!el || !Number.isFinite(effD) || effD <= 0) return;
+            const applySeek = (targetTime: number) => {
+              const clamped = Math.max(0, Math.min(effD, targetTime));
+              setCurrentTime(clamped);
+              if (externalPlayerActiveRef.current) {
+                onSeekRef.current?.(clamped);
+              } else {
+                el.currentTime = clamped;
+              }
+            };
             if (e.key === 'ArrowLeft') {
               e.preventDefault();
-              el.currentTime = Math.max(0, el.currentTime - 5);
+              applySeek(el.currentTime - 5);
             } else if (e.key === 'ArrowRight') {
               e.preventDefault();
-              el.currentTime = Math.min(duration, el.currentTime + 5);
+              applySeek(el.currentTime + 5);
             } else if (e.key === 'Home') {
               e.preventDefault();
-              el.currentTime = 0;
+              applySeek(0);
             } else if (e.key === 'End') {
               e.preventDefault();
-              el.currentTime = duration;
+              applySeek(effD);
             }
           }}
         >

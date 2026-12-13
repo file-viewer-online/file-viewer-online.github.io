@@ -49,7 +49,7 @@
         "image/x-adobe-dng": [".raw", ".dng", ".cr2", ".cr3", ".nef", ".arw", ".orf", ".raf", ".rw2", ".pef", ".srw"],
         "image/*": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif", ".heic", ".heif", ".hif", ".svg"],
         "audio/*": [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac", ".opus"],
-        "video/*": [".mp4", ".webm", ".mov", ".m4v", ".ogv"],
+        "video/*": [".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".divx", ".flv", ".f4v", ".wmv", ".asf", ".mpg", ".mpeg", ".m2ts", ".mts", ".vob", ".rm", ".rmvb", ".ogv", ".3gp", ".3g2"],
         "model/3mf": [".3mf", ".stl", ".obj", ".glb", ".gltf", ".ply", ".fbx", ".usdz", ".usda", ".usdc", ".usd", ".dae", ".3ds", ".gcode", ".gco", ".blend", ".blend1", ".blend2"],
         "font/ttf": [".ttf", ".otf", ".woff", ".woff2"],
         "application/zip": [".zip", ".skill"],

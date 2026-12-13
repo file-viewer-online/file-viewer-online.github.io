@@ -139,6 +139,19 @@ const EXT_MAP: Record<string, FileKind> = {
   ogv: 'video',
   '3gp': 'video',
   '3g2': 'video',
+  avi: 'video',
+  divx: 'video',
+  flv: 'video',
+  f4v: 'video',
+  wmv: 'video',
+  asf: 'video',
+  mpg: 'video',
+  mpeg: 'video',
+  m2ts: 'video',
+  mts: 'video',
+  vob: 'video',
+  rm: 'video',
+  rmvb: 'video',
 
   // Email, Calendar, Contacts, Web Archives
   eml: 'record',
@@ -749,6 +762,26 @@ export function getMimeType(filename: string, kind: FileKind): string {
     case '3gp':
     case '3g2':
       return 'video/3gpp';
+    case 'avi':
+    case 'divx':
+      return 'video/x-msvideo';
+    case 'flv':
+    case 'f4v':
+      return 'video/x-flv';
+    case 'wmv':
+    case 'asf':
+      return 'video/x-ms-wmv';
+    case 'mpg':
+    case 'mpeg':
+    case 'vob':
+      return 'video/mpeg';
+    case 'ts':
+    case 'm2ts':
+    case 'mts':
+      return 'video/mp2t';
+    case 'rm':
+    case 'rmvb':
+      return 'application/vnd.rn-realmedia-vbr';
     case 'ttf':
       return 'font/ttf';
     case 'otf':
@@ -1028,7 +1061,10 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
     return { kind: 'image', detectedEncoding: 'Binary' };
   }
 
-  // Unsupported RIFF containers (e.g. .avi) -> Hex Inspector
+  // RIFF video (AVI) vs other non-WAVE/WEBP RIFF containers
+  if (asciiAt(head, 0, 4) === 'RIFF' && asciiAt(head, 8, 4) === 'AVI ') {
+    return { kind: 'video', detectedEncoding: 'AVI Video' };
+  }
   if (asciiAt(head, 0, 4) === 'RIFF' && asciiAt(head, 8, 4) !== 'WAVE' && asciiAt(head, 8, 4) !== 'WEBP') {
     const sig = detectBinarySignature(head, name);
     return { kind: 'binary', detectedEncoding: sig?.formatName ?? 'RIFF Binary' };
@@ -1036,7 +1072,24 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
 
   // MPEG-TS / M2TS transport streams (avoid .ts -> TypeScript code viewer freeze)
   if (isMpegTsMagicBytes(head)) {
-    return { kind: 'binary', detectedEncoding: 'MPEG-TS Video Stream' };
+    return { kind: 'video', detectedEncoding: 'MPEG-TS Video' };
+  }
+
+  // Legacy / non-ISO-BMFF video container magic bytes
+  if (head.length >= 4 && head[0] === 0x46 && head[1] === 0x4c && head[2] === 0x56 && head[3] === 0x01) {
+    return { kind: 'video', detectedEncoding: 'FLV Video' };
+  }
+  if (hasBytes(head, [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11])) {
+    return {
+      kind: ext === 'wma' ? 'audio' : 'video',
+      detectedEncoding: ext === 'wma' ? 'WMA Audio' : 'ASF / WMV Video',
+    };
+  }
+  if (hasBytes(head, [0x00, 0x00, 0x01, 0xba])) {
+    return { kind: 'video', detectedEncoding: 'MPEG-PS Video' };
+  }
+  if (hasBytes(head, [0x2e, 0x52, 0x4d, 0x46])) {
+    return { kind: 'video', detectedEncoding: 'RealMedia Video' };
   }
 
   // Video, Audio & ISO-BMFF HEIC/HEIF magic bytes

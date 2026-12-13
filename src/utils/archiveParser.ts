@@ -194,6 +194,19 @@ export function inferKindFromPath(path: string): FileKind {
     case 'ogv':
     case '3gp':
     case '3g2':
+    case 'avi':
+    case 'divx':
+    case 'flv':
+    case 'f4v':
+    case 'wmv':
+    case 'asf':
+    case 'mpg':
+    case 'mpeg':
+    case 'm2ts':
+    case 'mts':
+    case 'vob':
+    case 'rm':
+    case 'rmvb':
       return 'video';
     case 'eml':
     case 'mhtml':

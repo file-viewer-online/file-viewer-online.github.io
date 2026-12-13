@@ -112,9 +112,99 @@ function libarchiveAssetsPlugin(): Plugin {
   };
 }
 
+function avbridgeLibavAssetsPlugin(): Plugin {
+  const libavRoot = path.resolve(process.cwd(), 'node_modules/avbridge/vendor/libav');
+  let outDir = path.resolve(process.cwd(), 'dist');
+
+  return {
+    name: 'copy-avbridge-libav-runtime-assets',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = (req.url ?? '').split('?')[0];
+        const match = rawUrl.match(/^\/libav\/(avbridge|webcodecs)\/(.+)$/);
+        if (!match) {
+          next();
+          return;
+        }
+        const [, variant, relPath] = match;
+        const safeRel = path.normalize(decodeURIComponent(relPath)).replace(/^(\.\.(\/|\\|$))+/, '');
+        const variantDir = path.join(libavRoot, variant);
+        const fullPath = path.join(variantDir, safeRel);
+        if (
+          !fullPath.startsWith(variantDir) ||
+          !fs.existsSync(fullPath) ||
+          fs.statSync(fullPath).isDirectory()
+        ) {
+          next();
+          return;
+        }
+
+        if (fullPath.endsWith('.wasm')) {
+          res.setHeader('Content-Type', 'application/wasm');
+        } else if (fullPath.endsWith('.js') || fullPath.endsWith('.mjs')) {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        } else {
+          res.setHeader('Content-Type', 'application/octet-stream');
+        }
+
+        const totalSize = fs.statSync(fullPath).size;
+        res.setHeader('Accept-Ranges', 'bytes');
+
+        const rangeHeader = req.headers.range;
+        if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+          const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
+          const start = startStr ? Number.parseInt(startStr, 10) : 0;
+          const end = endStr ? Number.parseInt(endStr, 10) : totalSize - 1;
+          if (
+            Number.isFinite(start) &&
+            Number.isFinite(end) &&
+            start >= 0 &&
+            start <= end &&
+            end < totalSize
+          ) {
+            res.statusCode = 206;
+            res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+            res.setHeader('Content-Length', String(end - start + 1));
+            fs.createReadStream(fullPath, { start, end }).pipe(res);
+            return;
+          }
+          res.statusCode = 416;
+          res.setHeader('Content-Range', `bytes */${totalSize}`);
+          res.end();
+          return;
+        }
+
+        res.setHeader('Content-Length', String(totalSize));
+        fs.createReadStream(fullPath).pipe(res);
+      });
+    },
+    closeBundle() {
+      if (!fs.existsSync(libavRoot)) return;
+      const targetRoot = path.join(outDir, 'libav');
+      fs.mkdirSync(targetRoot, { recursive: true });
+      for (const variant of ['avbridge', 'webcodecs'] as const) {
+        const srcDir = path.join(libavRoot, variant);
+        if (!fs.existsSync(srcDir)) continue;
+        const dstDir = path.join(targetRoot, variant);
+        fs.cpSync(srcDir, dstDir, {
+          recursive: true,
+          force: true,
+          filter: (src) => {
+            const base = path.basename(src);
+            return !base.endsWith('.d.ts') && base !== 'README.md';
+          },
+        });
+      }
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [react(), pdfjsAssetsPlugin(), libarchiveAssetsPlugin()],
+  plugins: [react(), pdfjsAssetsPlugin(), libarchiveAssetsPlugin(), avbridgeLibavAssetsPlugin()],
   build: {
     rolldownOptions: {
       output: {

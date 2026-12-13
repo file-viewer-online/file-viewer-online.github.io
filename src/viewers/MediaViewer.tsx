@@ -46,8 +46,49 @@ import {
   sniffMp4VideoCodec,
   type Mp4CodecInfo,
 } from '../utils/mp4CodecSniff';
+import {
+  createCompatVideoPlayer,
+  formatCompatCodecLabel,
+  formatStrategyBadge,
+  needsCompatVideoPlayer,
+  type CompatStrategy,
+  type CompatVideoSession,
+} from '../utils/videoCompatPlayer';
 
 const SPEEDS = [0.5, 1, 1.25, 1.5, 2] as const;
+
+const OVERRIDDEN_MEDIA_PROPS = [
+  'currentTime',
+  'duration',
+  'paused',
+  'volume',
+  'muted',
+  'readyState',
+  'seekable',
+  'buffered',
+  'playbackRate',
+] as const;
+
+function cleanupCompatVideoSurface(el: HTMLMediaElement | null): void {
+  if (!el) return;
+  for (const prop of OVERRIDDEN_MEDIA_PROPS) {
+    if (Object.getOwnPropertyDescriptor(el, prop)) {
+      try {
+        delete (el as unknown as Record<string, unknown>)[prop];
+      } catch {
+        // Ignore descriptor cleanup errors
+      }
+    }
+  }
+  const parent = el.parentElement;
+  if (parent) {
+    const strayCanvases = parent.querySelectorAll(':scope > canvas');
+    for (const c of strayCanvases) {
+      c.remove();
+    }
+  }
+  el.style.visibility = '';
+}
 
 type LockableScreenOrientation = ScreenOrientation & {
   lock?: (orientation: 'landscape' | 'portrait' | 'any') => Promise<void>;
@@ -108,6 +149,8 @@ const MediaViewer = memo(function MediaViewer({
   const [duration, setDuration] = useState<number | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [codecInfo, setCodecInfo] = useState<Mp4CodecInfo | null>(null);
+  const [compatStrategy, setCompatStrategy] = useState<CompatStrategy | null>(null);
+  const [compatCodecLabel, setCompatCodecLabel] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [isMediaLoading, setIsMediaLoading] = useState(true);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -151,6 +194,13 @@ const MediaViewer = memo(function MediaViewer({
   const activePosKeyRef = useRef<string>(posKey);
   const codecAbortRef = useRef<AbortController | null>(null);
   const codecTimerRef = useRef<number | null>(null);
+  const bridgePlayerRef = useRef<CompatVideoSession | null>(null);
+  const bridgeStrategyRef = useRef<CompatStrategy | null>(null);
+  const bridgeUnsubscribesRef = useRef<Array<() => void>>([]);
+  const bridgeDestroyPromiseRef = useRef<Promise<void>>(Promise.resolve());
+  const hasPendingBridgeDestroyRef = useRef(false);
+  const nativeFallbackAttemptedRef = useRef(false);
+  const activeDurationRef = useRef<number | null>(null);
   const loopRef = useRef(loop);
   loopRef.current = loop;
   const speedRef = useRef(speed);
@@ -225,11 +275,50 @@ const MediaViewer = memo(function MediaViewer({
       stopDropMonitor();
 
       const el = mediaRef.current ?? activeMediaNodeRef.current;
-      if (el && activeSrcRef.current) {
-        rememberPlaybackPosition(activePosKeyRef.current, el.currentTime, el.duration);
+      const bridge = bridgePlayerRef.current;
+      if (el && (activeSrcRef.current || bridge)) {
+        const curTime = bridge ? bridge.getCurrentTime() : el.currentTime;
+        const curDur = bridge ? bridge.getDuration() : el.duration;
+        rememberPlaybackPosition(activePosKeyRef.current, curTime, curDur);
       }
+
+      if (bridgeUnsubscribesRef.current.length > 0) {
+        for (const unsub of bridgeUnsubscribesRef.current) {
+          try {
+            unsub();
+          } catch {
+            // Ignore unsubscribe errors
+          }
+        }
+        bridgeUnsubscribesRef.current = [];
+      }
+
+      if (bridge) {
+        bridgePlayerRef.current = null;
+        bridgeStrategyRef.current = null;
+        try {
+          bridge.pause();
+        } catch {
+          // Best-effort mute before async destroy
+        }
+        hasPendingBridgeDestroyRef.current = true;
+        const destroyPromise = bridgeDestroyPromiseRef.current
+          .then(() => bridge.destroy().catch(() => {}))
+          .finally(() => {
+            if (bridgeDestroyPromiseRef.current === destroyPromise) {
+              cleanupCompatVideoSurface(el);
+              resetMediaElement(el);
+              hasPendingBridgeDestroyRef.current = false;
+            }
+          });
+        bridgeDestroyPromiseRef.current = destroyPromise;
+      }
+
       activeSrcRef.current = null;
-      resetMediaElement(el);
+      if (!bridge) {
+        cleanupCompatVideoSurface(el);
+        resetMediaElement(el);
+      }
 
       if (audioGraphRef.current) {
         if (audioGraphRef.current.rafId) {
@@ -285,14 +374,220 @@ const MediaViewer = memo(function MediaViewer({
     [isVideo]
   );
 
+  const startCompatPlayback = useCallback(
+    async (
+      seq: number,
+      el: HTMLVideoElement,
+      source: File | Blob | string,
+      fileName: string,
+      escalatedFromNative = false
+    ) => {
+      while (hasPendingBridgeDestroyRef.current) {
+        await bridgeDestroyPromiseRef.current;
+        if (seq !== switchSeqRef.current) return;
+      }
+
+      cleanupCompatVideoSurface(el);
+      resetMediaElement(el);
+
+      let resolveCreate!: () => void;
+      const createGate = new Promise<void>((res) => {
+        resolveCreate = res;
+      });
+      hasPendingBridgeDestroyRef.current = true;
+      bridgeDestroyPromiseRef.current = createGate;
+
+      let player: CompatVideoSession | null = null;
+      try {
+        try {
+          player = await createCompatVideoPlayer(source, el);
+        } catch (err) {
+          if (seq !== switchSeqRef.current) {
+            const partial = (err as { player?: CompatVideoSession }).player;
+            if (partial) {
+              await partial.destroy().catch(() => {});
+            }
+            cleanupCompatVideoSurface(el);
+            resetMediaElement(el);
+            return;
+          }
+          setIsMediaLoading(false);
+          setMediaBusy(false);
+          const msg = err instanceof Error && err.message ? ` (${err.message})` : '';
+          setMediaError(
+            `Your browser could not decode ${fileName}${msg}. Download the file to play it locally.`
+          );
+          return;
+        }
+
+        if (seq !== switchSeqRef.current) {
+          try {
+            await player.destroy();
+          } catch {
+            // Ignore stale player destroy errors
+          }
+          cleanupCompatVideoSurface(el);
+          resetMediaElement(el);
+          return;
+        }
+
+        bridgePlayerRef.current = player;
+        activePosKeyRef.current = posKey;
+      } finally {
+        if (bridgeDestroyPromiseRef.current === createGate) {
+          hasPendingBridgeDestroyRef.current = false;
+        }
+        resolveCreate();
+      }
+
+      if (escalatedFromNative && player.getDiagnostics().strategy === 'native') {
+        try {
+          await player.setStrategy('fallback', 'native <video> decode failed');
+        } catch (err) {
+          if (seq !== switchSeqRef.current) return;
+          teardownCurrentMedia(false);
+          setIsMediaLoading(false);
+          setMediaBusy(false);
+          const msg = err instanceof Error && err.message ? ` (${err.message})` : '';
+          setMediaError(
+            `Your browser could not decode ${fileName}${msg}. Download the file to play it locally.`
+          );
+          return;
+        }
+        if (seq !== switchSeqRef.current) return;
+      }
+
+      const syncSnapshot = () => {
+        if (seq !== switchSeqRef.current || bridgePlayerRef.current !== player || !player) {
+          return;
+        }
+        const diag = player.getDiagnostics();
+        const strat = diag.strategy === 'pending' ? null : diag.strategy;
+        bridgeStrategyRef.current = strat;
+        setCompatStrategy(strat);
+        if (diag.width && diag.height) {
+          setDims({ w: diag.width, h: diag.height });
+        }
+        const label = formatCompatCodecLabel(diag.videoCodec, diag.audioCodec);
+        if (label) {
+          setCompatCodecLabel(label);
+        }
+        const d = player.getDuration();
+        if (Number.isFinite(d) && d > 0) {
+          activeDurationRef.current = d;
+          setDuration(d);
+        }
+      };
+
+      syncSnapshot();
+
+      const unsubs: Array<() => void> = [];
+      unsubs.push(
+        player.on('strategy', ({ strategy }) => {
+          if (seq !== switchSeqRef.current) return;
+          bridgeStrategyRef.current = strategy;
+          setCompatStrategy(strategy);
+        }),
+        player.on('strategychange', ({ to }) => {
+          if (seq !== switchSeqRef.current) return;
+          bridgeStrategyRef.current = to;
+          setCompatStrategy(to);
+        }),
+        player.on('tracks', ({ video, audio }) => {
+          if (seq !== switchSeqRef.current) return;
+          const vt = video[0];
+          const at = audio[0];
+          if (vt && vt.width > 0 && vt.height > 0) {
+            setDims({ w: vt.width, h: vt.height });
+          }
+          const label = formatCompatCodecLabel(vt?.codec, at?.codec);
+          if (label) {
+            setCompatCodecLabel(label);
+          }
+        }),
+        player.on('timeupdate', () => {
+          if (seq !== switchSeqRef.current) return;
+          const s = bridgeStrategyRef.current;
+          if (s === 'hybrid' || s === 'fallback') {
+            el.dispatchEvent(new Event('timeupdate'));
+          }
+        }),
+        player.on('ended', () => {
+          if (seq !== switchSeqRef.current) return;
+          stopDropMonitor();
+          setMediaBusy(false);
+          if (loopRef.current && player) {
+            void player
+              .seek(0)
+              .then(() => player?.play())
+              .catch(() => {});
+          } else {
+            const s = bridgeStrategyRef.current;
+            if (s === 'hybrid' || s === 'fallback') {
+              el.dispatchEvent(new Event('ended'));
+            }
+          }
+        }),
+        player.on('error', (err) => {
+          if (seq !== switchSeqRef.current) return;
+          setIsMediaLoading(false);
+          setMediaBusy(false);
+          const msg = err?.message ? ` (${err.message})` : '';
+          setMediaError(
+            `Your browser could not decode ${fileName}${msg}. Download the file to play it locally.`
+          );
+        })
+      );
+      bridgeUnsubscribesRef.current = unsubs;
+
+      try {
+        el.playbackRate = speedRef.current;
+        el.loop = loopRef.current;
+      } catch {
+        // Ignore rate/loop setter failures on synthetic strategy descriptors
+      }
+
+      const d = player.getDuration();
+      const savedPos = playbackPositionCache.get(posKey);
+      const validSaved =
+        savedPos !== undefined &&
+        Number.isFinite(d) &&
+        d > 0 &&
+        savedPos > 0.5 &&
+        savedPos < d - 0.5
+          ? savedPos
+          : null;
+
+      if (bridgeStrategyRef.current === 'remux') {
+        await player.seek(validSaved ?? 0).catch(() => {});
+      } else if (validSaved !== null) {
+        await player.seek(validSaved).catch(() => {});
+      }
+
+      if (seq !== switchSeqRef.current) return;
+      syncSnapshot();
+      setIsMediaLoading(false);
+      setMediaBusy(!el.paused && !el.ended);
+      try {
+        el.dispatchEvent(new Event('durationchange'));
+      } catch {
+        // Ignore dispatch failures if element is detached
+      }
+    },
+    [posKey, setMediaBusy, stopDropMonitor, teardownCurrentMedia]
+  );
+
   useEffect(() => {
     const unregisterRelease = registerActiveMediaReleaser(() => {
+      switchSeqRef.current += 1;
       teardownCurrentMedia(false);
       setIsMediaLoading(true);
     });
     const unregisterRestore = registerActiveMediaRestorer(() => {
       if (
         !activeSrcRef.current &&
+        !bridgePlayerRef.current &&
+        !hasPendingBridgeDestroyRef.current &&
         switchTimerRef.current === null &&
         switchRafRef.current === null
       ) {
@@ -307,6 +602,7 @@ const MediaViewer = memo(function MediaViewer({
 
   useLayoutEffect(() => {
     return () => {
+      switchSeqRef.current += 1;
       teardownCurrentMedia(false);
       unlockNativeOrientation();
       if (audioGraphRef.current) {
@@ -325,9 +621,13 @@ const MediaViewer = memo(function MediaViewer({
     const seq = ++switchSeqRef.current;
     teardownCurrentMedia(false);
 
+    nativeFallbackAttemptedRef.current = false;
+    activeDurationRef.current = null;
     setDuration(null);
     setDims(null);
     setCodecInfo(null);
+    setCompatStrategy(null);
+    setCompatCodecLabel(null);
     setMediaError(null);
     setIsMediaLoading(true);
     setSpeed(1);
@@ -352,40 +652,67 @@ const MediaViewer = memo(function MediaViewer({
       unlockNativeOrientation();
     }
 
+    const compatRequired = isVideo && needsCompatVideoPlayer(tab.name, tab.detectedEncoding);
+    const compatSource: File | Blob | string | null = compatRequired
+      ? tab.streamUrl ??
+        tab.blob ??
+        (tab.buffer.byteLength > 0 ? new File([tab.buffer], tab.name, { type: mime }) : null)
+      : null;
+
     let src = '';
-    if (tab.streamUrl) {
-      src = tab.streamUrl;
-    } else if (tab.blob) {
-      // Preserve zero-copy File backing while ensuring explicit media MIME type for WebKit
-      const srcBlob =
-        tab.blob.type && tab.blob.type !== 'application/octet-stream'
-          ? tab.blob
-          : tab.blob.slice(0, tab.blob.size, mime);
-      const createdUrl = URL.createObjectURL(srcBlob);
-      createdUrlRef.current = createdUrl;
-      src = createdUrl;
-    } else {
-      const createdUrl = URL.createObjectURL(new Blob([tab.buffer], { type: mime }));
-      createdUrlRef.current = createdUrl;
-      src = createdUrl;
+    if (!compatRequired) {
+      if (tab.streamUrl) {
+        src = tab.streamUrl;
+      } else if (tab.blob) {
+        // Preserve zero-copy File backing while ensuring explicit media MIME type for WebKit
+        const srcBlob =
+          tab.blob.type && tab.blob.type !== 'application/octet-stream'
+            ? tab.blob
+            : tab.blob.slice(0, tab.blob.size, mime);
+        const createdUrl = URL.createObjectURL(srcBlob);
+        createdUrlRef.current = createdUrl;
+        src = createdUrl;
+      } else {
+        const createdUrl = URL.createObjectURL(new Blob([tab.buffer], { type: mime }));
+        createdUrlRef.current = createdUrl;
+        src = createdUrl;
+      }
     }
 
     const assignSource = () => {
       if (seq !== switchSeqRef.current) return;
       const el = mediaRef.current ?? activeMediaNodeRef.current;
       if (!el) return;
-      activeSrcRef.current = src;
-      activePosKeyRef.current = posKey;
-      el.preload = 'metadata';
-      el.playbackRate = speedRef.current;
-      el.loop = loopRef.current;
-      setMediaBusy(true);
-      el.src = src;
-      try {
-        el.load();
-      } catch {
-        // Ignore load errors during source switch
+
+      if (compatRequired && compatSource) {
+        activePosKeyRef.current = posKey;
+        setMediaBusy(true);
+        void startCompatPlayback(seq, el as HTMLVideoElement, compatSource, tab.name);
+        return;
       }
+
+      const startNative = () => {
+        if (seq !== switchSeqRef.current) return;
+        if (hasPendingBridgeDestroyRef.current) {
+          void bridgeDestroyPromiseRef.current.then(startNative);
+          return;
+        }
+        cleanupCompatVideoSurface(el);
+        activeSrcRef.current = src;
+        activePosKeyRef.current = posKey;
+        el.preload = 'metadata';
+        el.playbackRate = speedRef.current;
+        el.loop = loopRef.current;
+        setMediaBusy(true);
+        el.src = src;
+        try {
+          el.load();
+        } catch {
+          // Ignore load errors during source switch
+        }
+      };
+
+      startNative();
     };
 
     const now = performance.now();
@@ -409,13 +736,17 @@ const MediaViewer = memo(function MediaViewer({
     };
   }, [
     tab.id,
+    tab.name,
+    tab.detectedEncoding,
     tab.buffer,
     tab.blob,
     tab.streamUrl,
+    isVideo,
     mime,
     posKey,
     reloadNonce,
     teardownCurrentMedia,
+    startCompatPlayback,
     cancelPendingLoads,
     unlockNativeOrientation,
     setMediaBusy,
@@ -624,9 +955,56 @@ const MediaViewer = memo(function MediaViewer({
     setRotationAngle((prev) => (prev === 90 ? -90 : prev === -90 ? 90 : 0));
   }, []);
 
+  const handlePlayControl = useCallback(() => {
+    const bridge = bridgePlayerRef.current;
+    if (bridge) {
+      void bridge.play().catch(() => {});
+      return;
+    }
+    const el = mediaRef.current ?? activeMediaNodeRef.current;
+    if (el) {
+      void el.play().catch(() => {});
+    }
+  }, []);
+
+  const handlePauseControl = useCallback(() => {
+    const bridge = bridgePlayerRef.current;
+    if (bridge) {
+      bridge.pause();
+      return;
+    }
+    mediaRef.current?.pause();
+    activeMediaNodeRef.current?.pause();
+  }, []);
+
+  const handleSeekControl = useCallback((timeSec: number) => {
+    const bridge = bridgePlayerRef.current;
+    if (bridge) {
+      void bridge.seek(timeSec).catch(() => {});
+      return;
+    }
+    const el = mediaRef.current ?? activeMediaNodeRef.current;
+    if (el) {
+      el.currentTime = timeSec;
+    }
+  }, []);
+
   const seekBy = (deltaSec: number, pauseFirst = false) => {
     const el = mediaRef.current ?? activeMediaNodeRef.current;
-    if (!el || !activeSrcRef.current) return;
+    const bridge = bridgePlayerRef.current;
+    if (!el || (!activeSrcRef.current && !bridge)) return;
+    if (bridge) {
+      if (pauseFirst) {
+        bridge.pause();
+      }
+      const d = bridge.getDuration();
+      const maxD =
+        Number.isFinite(d) && d > 0 ? d : activeDurationRef.current ?? Infinity;
+      const cur = bridge.getCurrentTime();
+      const target = Math.max(0, Math.min(maxD, cur + deltaSec));
+      void bridge.seek(target).catch(() => {});
+      return;
+    }
     if (pauseFirst && !el.paused) el.pause();
     const maxD = Number.isFinite(el.duration) ? el.duration : Infinity;
     const target = Math.max(0, Math.min(maxD, el.currentTime + deltaSec));
@@ -657,8 +1035,8 @@ const MediaViewer = memo(function MediaViewer({
 
       if (e.key === ' ' || e.key === 'k') {
         e.preventDefault();
-        if (el.paused) void el.play();
-        else el.pause();
+        if (el.paused) handlePlayControl();
+        else handlePauseControl();
       } else if (e.key === 'ArrowLeft' || e.key === 'j') {
         e.preventDefault();
         seekBy(-5);
@@ -695,7 +1073,15 @@ const MediaViewer = memo(function MediaViewer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isVideo, webFullscreen, rotationAngle, handleToggleFullscreen, handleToggleOrientation]);
+  }, [
+    isVideo,
+    webFullscreen,
+    rotationAngle,
+    handlePlayControl,
+    handlePauseControl,
+    handleToggleFullscreen,
+    handleToggleOrientation,
+  ]);
 
   const startDropMonitor = () => {
     if (!isVideo || highFrameDrop || perfHintDismissed) return;
@@ -790,14 +1176,22 @@ const MediaViewer = memo(function MediaViewer({
 
   const handleCaptureFrame = () => {
     const v = (mediaRef.current ?? activeMediaNodeRef.current) as HTMLVideoElement | null;
-    if (!v || !v.videoWidth || !v.videoHeight) return;
+    if (!v) return;
+    const isCanvasCompatMode =
+      bridgeStrategyRef.current === 'hybrid' || bridgeStrategyRef.current === 'fallback';
+    const srcCanvas = isCanvasCompatMode
+      ? (v.parentElement?.querySelector(':scope > canvas') as HTMLCanvasElement | null)
+      : null;
+    const width = srcCanvas && srcCanvas.width > 0 ? srcCanvas.width : v.videoWidth;
+    const height = srcCanvas && srcCanvas.height > 0 ? srcCanvas.height : v.videoHeight;
+    if (!width || !height) return;
     try {
       const canvas = document.createElement('canvas');
-      canvas.width = v.videoWidth;
-      canvas.height = v.videoHeight;
+      canvas.width = width;
+      canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-      ctx.drawImage(v, 0, 0);
+      ctx.drawImage(srcCanvas && srcCanvas.width > 0 ? srcCanvas : v, 0, 0);
       canvas.toBlob((blob) => {
         if (!blob) return;
         const outName = `${stripExtension(tab.name)}-frame.png`;
@@ -839,6 +1233,11 @@ const MediaViewer = memo(function MediaViewer({
 
   const isCurrentActiveSource = (el: HTMLMediaElement): boolean =>
     Boolean(activeSrcRef.current && el.getAttribute('src') === activeSrcRef.current);
+
+  const isCurrentPlaybackActive = (el: HTMLMediaElement): boolean =>
+    Boolean(bridgePlayerRef.current || isCurrentActiveSource(el));
+
+  const isCanvasCompat = compatStrategy === 'hybrid' || compatStrategy === 'fallback';
 
   const stageClass = [
     'dv-video-stage',
@@ -925,7 +1324,8 @@ const MediaViewer = memo(function MediaViewer({
             {isVideo ? <Film size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} /> : null}
             {[
               dims ? `${dims.w} × ${dims.h}` : '',
-              codecInfo?.codecLabel ?? '',
+              codecInfo?.codecLabel ?? compatCodecLabel ?? '',
+              formatStrategyBadge(compatStrategy),
               duration !== null ? formatDuration(duration) : '',
               tab.size > 0 ? formatBytes(tab.size) : '',
             ]
@@ -943,7 +1343,7 @@ const MediaViewer = memo(function MediaViewer({
                 <Camera size={13} />
                 <span>Frame</span>
               </button>
-              {typeof document !== 'undefined' && document.pictureInPictureEnabled && (
+              {typeof document !== 'undefined' && document.pictureInPictureEnabled && !isCanvasCompat && (
                 <button
                   type="button"
                   className="dv-btn dv-btn--icon"
@@ -1050,12 +1450,12 @@ const MediaViewer = memo(function MediaViewer({
               playsInline
               preload="metadata"
               onPlay={(e) => {
-                if (!isCurrentActiveSource(e.currentTarget)) return;
+                if (!isCurrentPlaybackActive(e.currentTarget)) return;
                 setMediaBusy(true);
                 startDropMonitor();
               }}
               onPlaying={(e) => {
-                if (!isCurrentActiveSource(e.currentTarget)) return;
+                if (!isCurrentPlaybackActive(e.currentTarget)) return;
                 setIsMediaLoading(false);
                 setMediaBusy(true);
               }}
@@ -1069,39 +1469,71 @@ const MediaViewer = memo(function MediaViewer({
               }}
               onWaiting={(e) => {
                 const v = e.currentTarget;
-                if (isCurrentActiveSource(v) && !v.paused && !v.seeking) {
+                if (isCurrentPlaybackActive(v) && !v.paused && !v.seeking) {
                   setStalledCount((c) => c + 1);
                 }
               }}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
-                if (!isCurrentActiveSource(v)) return;
+                if (!isCurrentPlaybackActive(v)) return;
                 setIsMediaLoading(false);
                 if (Number.isFinite(v.duration)) {
+                  activeDurationRef.current = v.duration;
                   setDuration(v.duration);
-                  const savedPos = playbackPositionCache.get(activePosKeyRef.current);
-                  if (savedPos !== undefined && savedPos > 0.5 && savedPos < v.duration - 0.5) {
-                    v.currentTime = savedPos;
+                  if (!bridgePlayerRef.current) {
+                    const savedPos = playbackPositionCache.get(activePosKeyRef.current);
+                    if (savedPos !== undefined && savedPos > 0.5 && savedPos < v.duration - 0.5) {
+                      v.currentTime = savedPos;
+                    }
                   }
                 }
                 if (v.videoWidth && v.videoHeight) {
                   setDims({ w: v.videoWidth, h: v.videoHeight });
                 }
                 setMediaBusy(!v.paused && !v.ended);
-                if (tab.blob) {
+                if (tab.blob && !bridgePlayerRef.current) {
                   scheduleCodecSniff(switchSeqRef.current, tab.blob, tab.name);
                 }
               }}
               onLoadedData={(e) => {
-                if (!isCurrentActiveSource(e.currentTarget)) return;
+                if (!isCurrentPlaybackActive(e.currentTarget)) return;
                 setIsMediaLoading(false);
               }}
               onCanPlay={(e) => {
-                if (!isCurrentActiveSource(e.currentTarget)) return;
+                if (!isCurrentPlaybackActive(e.currentTarget)) return;
                 setIsMediaLoading(false);
               }}
               onError={(e) => {
-                if (!isCurrentActiveSource(e.currentTarget)) return;
+                if (bridgePlayerRef.current) return;
+                const v = e.currentTarget;
+                if (!isCurrentActiveSource(v)) return;
+                if (!nativeFallbackAttemptedRef.current) {
+                  nativeFallbackAttemptedRef.current = true;
+                  const fallbackSource: File | Blob | string | null =
+                    tab.streamUrl ??
+                    tab.blob ??
+                    (tab.buffer.byteLength > 0
+                      ? new File([tab.buffer], tab.name, { type: mime })
+                      : null);
+                  if (fallbackSource) {
+                    activeSrcRef.current = null;
+                    if (createdUrlRef.current) {
+                      scheduleRevokeObjectUrl(createdUrlRef.current, 120);
+                      createdUrlRef.current = null;
+                    }
+                    resetMediaElement(v);
+                    setIsMediaLoading(true);
+                    setMediaBusy(true);
+                    void startCompatPlayback(
+                      switchSeqRef.current,
+                      v,
+                      fallbackSource,
+                      tab.name,
+                      true
+                    );
+                    return;
+                  }
+                }
                 setIsMediaLoading(false);
                 setMediaBusy(false);
                 setMediaError(
@@ -1121,6 +1553,11 @@ const MediaViewer = memo(function MediaViewer({
                 title={tab.name}
                 speed={speed}
                 onCycleSpeed={handleCycleSpeed}
+                onPlay={handlePlayControl}
+                onPause={handlePauseControl}
+                onSeek={handleSeekControl}
+                durationOverride={duration}
+                externalPlayerActive={compatStrategy !== null}
                 rotationAngle={rotationAngle}
                 isOrientationActive={isOrientationActive}
                 isFullscreen={isFullscreen}

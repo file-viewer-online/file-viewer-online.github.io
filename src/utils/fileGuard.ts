@@ -175,19 +175,6 @@ const BINARY_EXTS = new Set([
   'nes',
   'gba',
   'nds',
-  'avi',
-  'flv',
-  'f4v',
-  'wmv',
-  'asf',
-  'mpg',
-  'mpeg',
-  'm2ts',
-  'mts',
-  'vob',
-  'rmvb',
-  'rm',
-  'divx',
 ]);
 
 const MEDIA_EXTS = new Set([
@@ -206,6 +193,19 @@ const MEDIA_EXTS = new Set([
   'ogv',
   '3gp',
   '3g2',
+  'avi',
+  'divx',
+  'flv',
+  'f4v',
+  'wmv',
+  'asf',
+  'mpg',
+  'mpeg',
+  'm2ts',
+  'mts',
+  'vob',
+  'rm',
+  'rmvb',
 ]);
 
 const PDF_RASTER_EXTS = new Set([
@@ -305,6 +305,19 @@ const ZERO_COPY_EXTS = new Set([
   'ogv',
   '3gp',
   '3g2',
+  'avi',
+  'divx',
+  'flv',
+  'f4v',
+  'wmv',
+  'asf',
+  'mpg',
+  'mpeg',
+  'm2ts',
+  'mts',
+  'vob',
+  'rm',
+  'rmvb',
   '3mf',
   'stl',
   'obj',
@@ -364,9 +377,12 @@ export function isZeroCopyStreamingExt(name: string): boolean {
 
 function getLimitBandForName(
   name: string,
-  overrideCategory?: 'binary'
+  overrideCategory?: 'binary' | 'media'
 ): { band: LimitBand; category: string } {
   const limits = getDynamicLimits();
+  if (overrideCategory === 'media') {
+    return { band: limits.media, category: 'audio/video files' };
+  }
   if (overrideCategory === 'binary') {
     return { band: limits.binary, category: 'binary files' };
   }
@@ -399,7 +415,7 @@ function getLimitBandForName(
 export function validateFilePreRead(
   name: string,
   size: number,
-  overrideCategory?: 'binary'
+  overrideCategory?: 'binary' | 'media'
 ): FileValidationResult {
   const { base, ext } = getBaseAndExt(name);
 

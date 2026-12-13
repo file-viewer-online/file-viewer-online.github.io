@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'fvo-shell-v25';
-const ASSETS_CACHE = 'fvo-assets-v25';
+const SHELL_CACHE = 'fvo-shell-v26';
+const ASSETS_CACHE = 'fvo-assets-v26';
 const MAX_CACHED_ASSETS = 200;
 
 self.addEventListener('install', (event) => {
@@ -41,6 +41,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (url.origin !== self.location.origin) return;
+  if (request.headers.has('range')) return;
 
   // Navigation requests: always try fresh network first so index.html matches live chunk hashes
   if (request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html')) {
@@ -63,14 +64,15 @@ self.addEventListener('fetch', (event) => {
     url.pathname.includes('/assets/') ||
     url.pathname.includes('/draco/') ||
     url.pathname.includes('/pdf/') ||
-    url.pathname.includes('/libarchive/')
+    url.pathname.includes('/libarchive/') ||
+    url.pathname.includes('/libav/')
   ) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
         return fetch(request).then((res) => {
           const ct = res.headers.get('content-type') || '';
-          if (res.ok && res.type === 'basic' && !ct.includes('text/html')) {
+          if (res.status === 200 && res.type === 'basic' && !ct.includes('text/html')) {
             const copy = res.clone();
             caches
               .open(ASSETS_CACHE)

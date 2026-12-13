@@ -13,6 +13,7 @@
     "@lingo-reader/mobi-parser": "^0.4.7",
     "@tanstack/react-virtual": "^3.14.32",
     "ag-psd": "^34.2.4",
+    "avbridge": "^2.14.0",
     "cfb": "^1.2.2",
     "docx-preview": "^0.4.1",
     "dompurify": "^3.5.1",

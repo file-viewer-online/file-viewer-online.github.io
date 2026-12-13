@@ -472,6 +472,11 @@
   justify-content: center;
 }
 
+.dv-video-rotate-frame > canvas {
+  z-index: 1;
+  pointer-events: none;
+}
+
 .dv-video-stage.is-web-fullscreen .dv-video-rotate-frame.is-rot-90,
 .dv-video-stage.is-web-fullscreen .dv-video-rotate-frame.is-rot-neg90 {
   width: 100vh;
