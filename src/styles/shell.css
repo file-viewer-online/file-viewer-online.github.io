@@ -233,7 +233,8 @@
 }
 
 .dv-badge--docx,
-.dv-badge--doc {
+.dv-badge--doc,
+.dv-badge--latex {
   background: var(--fmt-doc-bg);
   color: var(--fmt-doc-fg);
 }
@@ -272,7 +273,8 @@
 }
 
 .dv-badge--epub,
-.dv-badge--xmind {
+.dv-badge--xmind,
+.dv-badge--mermaid {
   background: var(--fmt-csv-bg);
   color: var(--fmt-csv-fg);
 }

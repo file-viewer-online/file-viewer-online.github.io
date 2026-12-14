@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'fvo-shell-v26';
-const ASSETS_CACHE = 'fvo-assets-v26';
+const SHELL_CACHE = 'fvo-shell-v27';
+const ASSETS_CACHE = 'fvo-assets-v27';
 const MAX_CACHED_ASSETS = 200;
 
 self.addEventListener('install', (event) => {

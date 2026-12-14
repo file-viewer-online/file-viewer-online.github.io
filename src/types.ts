@@ -9,6 +9,8 @@ export type FileKind =
   | 'pdf'
   | 'epub'
   | 'markdown'
+  | 'mermaid'
+  | 'latex'
   | 'notebook'
   | 'xmind'
   | 'subtitle'

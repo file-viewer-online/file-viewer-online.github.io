@@ -23,9 +23,15 @@ import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/
 import { decodeBuffer } from '../utils/encoding';
 import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
+import type { MermaidTheme } from '../utils/mermaidRenderer';
 import { renderMarkdown } from '../utils/markdownRenderer';
 
 type MdMode = 'preview' | 'raw';
+
+function readDomTheme(): MermaidTheme {
+  if (typeof document === 'undefined') return 'light';
+  return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+}
 
 const markdownRenderCache = new WeakMap<
   ArrayBuffer,
@@ -47,6 +53,8 @@ export default function MarkdownViewer({
   const [matchCount, setMatchCount] = useState(0);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+  const [theme, setTheme] = useState<MermaidTheme>(readDomTheme);
+  const [lightboxSvg, setLightboxSvg] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const proseContainerRef = useRef<HTMLDivElement>(null);
@@ -115,6 +123,44 @@ export default function MarkdownViewer({
     container.addEventListener('scroll', onScroll, { passive: true });
     return () => container.removeEventListener('scroll', onScroll);
   }, [mode, rendered.headings]);
+
+  // Hydrate Mermaid diagrams only when preview HTML actually contains Mermaid blocks
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      const next = readDomTheme();
+      setTheme((prev) => (prev === next ? prev : next));
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (mode !== 'preview') return;
+    const container = proseContainerRef.current;
+    if (!container || !container.querySelector('.dv-mermaid-block')) return;
+    const ctrl = new AbortController();
+    void import('../utils/mermaidRenderer').then(({ hydrateMermaidBlocks }) => {
+      if (!ctrl.signal.aborted) {
+        void hydrateMermaidBlocks(container, { theme, signal: ctrl.signal });
+      }
+    });
+    return () => ctrl.abort();
+  }, [mode, rendered.html, theme]);
+
+  useEffect(() => {
+    if (!lightboxSvg) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxSvg(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxSvg]);
 
   // Apply in-document DOM search highlights in Preview mode
   useEffect(() => {
@@ -185,6 +231,66 @@ export default function MarkdownViewer({
       }
     }
 
+    const mmdBtn = target?.closest('.dv-mermaid-btn') as HTMLButtonElement | null;
+    if (mmdBtn) {
+      const block = mmdBtn.closest('.dv-mermaid-block') as HTMLElement | null;
+      const action = mmdBtn.dataset.mmdAction;
+      if (!block || !action) return;
+
+      const sourceCode = block.querySelector('.dv-mermaid-code code')?.textContent ?? '';
+      const svgEl = block.querySelector('.dv-mermaid-canvas svg');
+      const allBlocks = Array.from(
+        proseContainerRef.current?.querySelectorAll('.dv-mermaid-block') ?? []
+      );
+      const diagramIdx = Math.max(0, allBlocks.indexOf(block)) + 1;
+      const baseName = `${stripExtension(tab.name)}-diagram-${diagramIdx}`;
+
+      if (action === 'toggle') {
+        const showSource = !block.classList.contains('is-source');
+        block.classList.toggle('is-source', showSource);
+        mmdBtn.textContent = showSource ? 'Diagram' : 'Source';
+      } else if (action === 'zoom') {
+        if (!svgEl) {
+          onNotify('Diagram is not rendered yet', 'warn');
+          return;
+        }
+        const rawSvg = svgEl.outerHTML;
+        void import('../utils/mermaidRenderer').then(({ ensureStandaloneSvg }) => {
+          setLightboxSvg(ensureStandaloneSvg(rawSvg).svg);
+        });
+      } else if (action === 'copy') {
+        if (!sourceCode) return;
+        void copyToClipboard(sourceCode).then((ok) =>
+          onNotify(ok ? 'Copied Mermaid source' : 'Failed to copy — check clipboard permissions')
+        );
+      } else if (action === 'svg') {
+        if (!svgEl) {
+          onNotify('Diagram is not rendered yet', 'warn');
+          return;
+        }
+        const rawSvg = svgEl.outerHTML;
+        void import('../utils/mermaidRenderer').then(({ ensureStandaloneSvg }) => {
+          const { svg } = ensureStandaloneSvg(rawSvg);
+          downloadBlob(svg, `${baseName}.svg`, 'image/svg+xml;charset=utf-8');
+          onNotify(`Downloaded ${baseName}.svg`);
+        });
+      } else if (action === 'png') {
+        if (!svgEl) {
+          onNotify('Diagram is not rendered yet', 'warn');
+          return;
+        }
+        const rawSvg = svgEl.outerHTML;
+        void import('../utils/mermaidRenderer')
+          .then(({ mermaidSvgToPngBlob }) => mermaidSvgToPngBlob(rawSvg, sourceCode, theme))
+          .then((blob) => {
+            downloadBlob(blob, `${baseName}.png`, 'image/png');
+            onNotify(`Downloaded ${baseName}.png`);
+          })
+          .catch(() => onNotify('Failed to export Mermaid PNG', 'warn'));
+      }
+      return;
+    }
+
     const copyBtn = target?.closest('.dv-code-copy') as HTMLButtonElement | null;
     if (!copyBtn) return;
 
@@ -214,6 +320,10 @@ export default function MarkdownViewer({
   };
 
   const downloadHtml = () => {
+    const bodyHtml =
+      mode === 'preview' && proseContainerRef.current && !query.trim()
+        ? proseContainerRef.current.innerHTML
+        : rendered.html;
     const htmlDoc = `<!doctype html>
 <html lang="en">
 <head>
@@ -231,11 +341,11 @@ export default function MarkdownViewer({
   th, td { border: 1px solid #d1d9e0; padding: 6px 13px; }
   tr:nth-child(2n) { background: #f6f8fa; }
   blockquote { border-left: 0.25em solid #d1d9e0; margin: 16px 0; padding: 0 1em; color: #59636e; }
-  .gh-anchor, .gh-code-actions { display: none; }
+  .dv-mermaid-bar, .dv-mermaid-code, .gh-anchor, .gh-code-actions { display: none; }
 </style>
 </head>
 <body>
-${rendered.html}
+${bodyHtml}
 </body>
 </html>`;
     downloadBlob(htmlDoc, `${stripExtension(tab.name)}.html`, 'text/html;charset=utf-8');
@@ -452,6 +562,30 @@ ${rendered.html}
           )}
         </div>
       </div>
+
+      {lightboxSvg && (
+        <div
+          className="dv-mermaid-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enlarged Mermaid diagram"
+          onClick={() => setLightboxSvg(null)}
+        >
+          <button
+            type="button"
+            className="dv-btn dv-btn--icon dv-mermaid-lightbox-close"
+            onClick={() => setLightboxSvg(null)}
+            aria-label="Close diagram zoom"
+          >
+            <X size={16} />
+          </button>
+          <div
+            className="dv-mermaid-lightbox-inner"
+            onClick={(e) => e.stopPropagation()}
+            dangerouslySetInnerHTML={{ __html: lightboxSvg }}
+          />
+        </div>
+      )}
     </div>
   );
 }

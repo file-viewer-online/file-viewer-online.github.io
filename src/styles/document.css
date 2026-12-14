@@ -1059,3 +1059,611 @@
     display: none;
   }
 }
+
+.katex-display-wrap {
+  display: block;
+  margin: 14px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* =========================================================
+   Embedded Mermaid Diagrams (Markdown & Notebook)
+   ========================================================= */
+.dv-mermaid-block {
+  margin: 16px 0;
+  border: 1px solid var(--gh-border-default, var(--border-hairline));
+  border-radius: 8px;
+  background: var(--gh-bg-canvas, var(--bg-surface));
+  overflow: hidden;
+}
+
+.dv-mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--gh-bg-subtle, var(--bg-canvas));
+  border-bottom: 1px solid var(--gh-border-muted, var(--border-hairline));
+}
+
+.dv-mermaid-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--gh-fg-muted, var(--text-muted));
+}
+
+.dv-mermaid-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.dv-mermaid-btn {
+  border: 1px solid var(--gh-border-default, var(--border-hairline));
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.dv-mermaid-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dv-mermaid-canvas {
+  padding: 16px;
+  overflow-x: auto;
+  text-align: center;
+  min-height: 56px;
+}
+
+.dv-mermaid-canvas svg {
+  max-width: 100%;
+  height: auto;
+  display: inline-block;
+}
+
+.dv-mermaid-loading {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.dv-mermaid-code {
+  display: none;
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  border-radius: 0 !important;
+  background: var(--gh-bg-subtle, var(--bg-canvas));
+  overflow-x: auto;
+}
+
+.dv-mermaid-block.is-source .dv-mermaid-canvas {
+  display: none;
+}
+
+.dv-mermaid-block.is-source .dv-mermaid-code {
+  display: block;
+}
+
+.dv-mermaid-error {
+  margin: 10px 14px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(209, 36, 47, 0.35);
+  background: rgba(209, 36, 47, 0.08);
+  color: #cf222e;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}
+
+[data-theme='dark'] .dv-mermaid-error {
+  color: #ff7b72;
+  background: rgba(248, 81, 73, 0.12);
+  border-color: rgba(248, 81, 73, 0.38);
+}
+
+.dv-mermaid-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.dv-mermaid-lightbox-close {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 1201;
+  background: var(--bg-surface);
+}
+
+.dv-mermaid-lightbox-inner {
+  max-width: 92vw;
+  max-height: 86vh;
+  overflow: auto;
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+
+.dv-mermaid-lightbox-inner svg {
+  max-width: 86vw;
+  max-height: 78vh;
+  width: auto;
+  height: auto;
+  display: block;
+}
+
+/* =========================================================
+   Standalone MermaidViewer
+   ========================================================= */
+.dv-mmd-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-desk);
+}
+
+.dv-mmd-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  background-color: var(--bg-surface);
+}
+
+.dv-mmd-stage.has-grid {
+  background-image: radial-gradient(circle, var(--border-strong, rgba(128, 128, 128, 0.22)) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dv-mmd-stage.is-panning {
+  cursor: grabbing;
+}
+
+.dv-mmd-canvas-transform {
+  transform-origin: center center;
+  will-change: transform;
+  padding: 24px;
+}
+
+.dv-mmd-canvas-transform svg {
+  max-width: none;
+  height: auto;
+  display: block;
+}
+
+.dv-mmd-source-pane {
+  overflow: auto;
+  background: var(--bg-surface);
+}
+
+.dv-mmd-body.is-mode-split .dv-mmd-source-pane {
+  width: 42%;
+  min-width: 280px;
+  max-width: 600px;
+  border-left: 1px solid var(--border-hairline);
+}
+
+.dv-mmd-body.is-mode-source .dv-mmd-source-pane {
+  flex: 1;
+}
+
+.dv-mmd-source-pre {
+  margin: 0;
+  padding: 14px 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.dv-mmd-source-line {
+  display: flex;
+  padding: 0 16px;
+}
+
+.dv-mmd-source-line:hover {
+  background: rgba(128, 128, 128, 0.06);
+}
+
+.dv-mmd-ln {
+  min-width: 36px;
+  padding-right: 14px;
+  text-align: right;
+  color: var(--text-muted);
+  user-select: none;
+  opacity: 0.65;
+}
+
+.dv-mmd-lc {
+  white-space: pre;
+}
+
+.dv-mmd-error-banner {
+  padding: 8px 16px;
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+  color: #cf222e;
+  background: rgba(209, 36, 47, 0.08);
+  border-bottom: 1px solid rgba(209, 36, 47, 0.25);
+}
+
+[data-theme='dark'] .dv-mmd-error-banner {
+  color: #ff7b72;
+  background: rgba(248, 81, 73, 0.14);
+  border-bottom-color: rgba(248, 81, 73, 0.35);
+}
+
+.dv-mmd-fallback-wrap {
+  width: 100%;
+  max-width: 780px;
+  max-height: 100%;
+  overflow: auto;
+  padding: 24px;
+}
+
+.dv-mmd-fallback-hint {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 840px) {
+  .dv-mmd-body.is-mode-split {
+    flex-direction: column;
+  }
+
+  .dv-mmd-body.is-mode-split .dv-mmd-source-pane {
+    width: 100%;
+    max-width: none;
+    height: 45%;
+    border-left: 0;
+    border-top: 1px solid var(--border-hairline);
+  }
+}
+
+/* =========================================================
+   LaTeX Paper Viewer & Notebook text/latex Outputs
+   ========================================================= */
+.dv-tex-paper {
+  max-width: 880px;
+}
+
+.dv-tex-body {
+  line-height: 1.7;
+}
+
+.dv-tex-maketitle {
+  text-align: center;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--gh-border-muted, var(--border-hairline));
+}
+
+.dv-tex-doc-title {
+  margin: 0 0 10px !important;
+  border-bottom: 0 !important;
+  padding-bottom: 0 !important;
+  font-size: 1.75em;
+  line-height: 1.25;
+}
+
+.dv-tex-doc-authors {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  font-size: 14.5px;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+
+.dv-tex-author-sep {
+  color: var(--text-muted);
+}
+
+.dv-tex-doc-date {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.dv-tex-sec-num {
+  color: var(--text-muted);
+  font-weight: 500;
+  margin-right: 4px;
+}
+
+.dv-tex-abstract {
+  margin: 16px 0 24px;
+  padding: 14px 18px;
+  border-radius: 8px;
+  border: 1px solid var(--gh-border-muted, var(--border-hairline));
+  background: var(--gh-bg-subtle, var(--bg-canvas));
+}
+
+.dv-tex-abstract-title {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.dv-tex-toc {
+  margin: 16px 0 22px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--gh-border-muted, var(--border-hairline));
+  background: var(--gh-bg-subtle, var(--bg-canvas));
+}
+
+.dv-tex-toc-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  margin-bottom: 8px;
+}
+
+.dv-tex-toc ul {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.dv-tex-toc li {
+  margin: 3px 0;
+  font-size: 13.5px;
+}
+
+.dv-tex-toc-d2 { padding-left: 12px; }
+.dv-tex-toc-d3 { padding-left: 26px; }
+.dv-tex-toc-d4 { padding-left: 40px; }
+
+.dv-tex-eq-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.dv-tex-eq-math {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.dv-tex-eq-num {
+  flex-shrink: 0;
+  font-size: 13.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-tex-theorem {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--gh-bg-subtle, var(--bg-canvas));
+}
+
+.dv-tex-theorem--definition,
+.dv-tex-theorem--remark,
+.dv-tex-theorem--note {
+  border-left-color: #0e7490;
+}
+
+.dv-tex-theorem--example {
+  border-left-color: #1a7f37;
+}
+
+.dv-tex-theorem-head {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.dv-tex-theorem-opt {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.dv-tex-theorem-body > :last-child {
+  margin-bottom: 0;
+}
+
+.dv-tex-proof {
+  margin: 14px 0;
+  padding-left: 2px;
+}
+
+.dv-tex-proof-label {
+  font-style: italic;
+  font-weight: 600;
+}
+
+.dv-tex-qed {
+  float: right;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.dv-tex-float {
+  margin: 20px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--gh-border-muted, var(--border-hairline));
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+
+.dv-tex-figcaption {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  text-align: center;
+  margin: 8px 0 4px;
+}
+
+.dv-tex-img-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-strong, var(--gh-border-default));
+  background: var(--gh-bg-subtle, var(--bg-canvas));
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.dv-tex-table {
+  margin: 8px auto;
+  border-collapse: collapse;
+}
+
+.dv-tex-table th {
+  border-top: 2px solid var(--gh-border-default, var(--border-strong));
+  border-bottom: 1px solid var(--gh-border-default, var(--border-strong));
+}
+
+.dv-tex-table tr:last-child td {
+  border-bottom: 2px solid var(--gh-border-default, var(--border-strong));
+}
+
+.dv-tex-dl dt {
+  font-weight: 600;
+  margin-top: 10px;
+}
+
+.dv-tex-dl dd {
+  margin-left: 20px;
+  margin-bottom: 6px;
+}
+
+.dv-tex-sc {
+  font-variant: small-caps;
+}
+
+.dv-tex-ref,
+.dv-tex-fn-ref,
+.dv-tex-fn-back {
+  color: var(--gh-accent-fg, var(--accent));
+  text-decoration: none;
+}
+
+.dv-tex-ref:hover,
+.dv-tex-fn-ref:hover,
+.dv-tex-fn-back:hover {
+  text-decoration: underline;
+}
+
+.dv-tex-footnotes,
+.dv-tex-bib {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--gh-border-muted, var(--border-hairline));
+  font-size: 14px;
+}
+
+.dv-tex-bib-list {
+  list-style: none;
+  padding-left: 0 !important;
+}
+
+.dv-tex-bib-list li {
+  margin-bottom: 8px;
+}
+
+.dv-tex-bib-tag {
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+.dv-tex-frame {
+  margin: 18px 0;
+  border: 1px solid var(--gh-border-default, var(--border-hairline));
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.dv-tex-frame-title {
+  padding: 10px 16px;
+  font-weight: 600;
+  background: var(--gh-bg-subtle, var(--bg-canvas));
+  border-bottom: 1px solid var(--gh-border-muted, var(--border-hairline));
+}
+
+.dv-tex-frame-body {
+  padding: 14px 18px;
+}
+
+.dv-tex-unsupported {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--gh-border-default, var(--border-hairline));
+  border-radius: 8px;
+  background: var(--gh-bg-subtle, var(--bg-canvas));
+  font-size: 13px;
+}
+
+.dv-tex-align-center { text-align: center; }
+.dv-tex-align-left { text-align: left; }
+.dv-tex-align-right { text-align: right; }
+
+.dv-tex-code-caption {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 14px;
+  margin-bottom: 4px;
+}
+
+.dv-jlab-latex {
+  padding: 6px 8px;
+  overflow-x: auto;
+}
+
+@media print {
+  .dv-mmd-wrap .dv-toolbar,
+  .dv-mermaid-bar {
+    display: none !important;
+  }
+
+  .dv-mmd-stage {
+    overflow: visible !important;
+    background-image: none !important;
+  }
+}

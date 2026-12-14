@@ -92,6 +92,11 @@ const EXT_MAP: Record<string, FileKind> = {
   mdx: 'markdown',
   qmd: 'markdown',
   rmd: 'markdown',
+  mmd: 'mermaid',
+  mermaid: 'mermaid',
+  tex: 'latex',
+  latex: 'latex',
+  ltx: 'latex',
 
   // Images, PSD, HEIC & Camera RAW
   psd: 'psd',
@@ -325,7 +330,6 @@ const EXT_MAP: Record<string, FileKind> = {
   groovy: 'code',
   diff: 'code',
   patch: 'code',
-  tex: 'code',
   bib: 'code',
   gitignore: 'code',
   gitattributes: 'code',
@@ -526,6 +530,36 @@ export function sniffTextKind(text: string): FileKind {
     }
   }
 
+  // LaTeX detection (before Markdown so LaTeX headings/comments are not misclassified)
+  if (
+    /^\s*(?:%[^\n]*\r?\n\s*)*\\documentclass(?:\[[^\]]*\])?\{/m.test(trimmedHead) ||
+    (/\\begin\{document\}/.test(trimmedHead) &&
+      /\\(?:section\*?|title|usepackage|author|textbf|emph|chapter|part)\b/.test(trimmedHead))
+  ) {
+    return 'latex';
+  }
+
+  // Mermaid diagram detection (skip optional --- frontmatter --- and %% comments)
+  let mermaidProbe = trimmedHead;
+  if (mermaidProbe.startsWith('---')) {
+    const fmEnd = mermaidProbe.indexOf('\n---', 3);
+    if (fmEnd !== -1) {
+      mermaidProbe = mermaidProbe.slice(fmEnd + 4);
+    }
+  }
+  const firstMermaidLine = mermaidProbe
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.length > 0 && !l.startsWith('%%'));
+  if (
+    firstMermaidLine &&
+    /^(?:flowchart(?:-v2|-elk)?(?:\s+(?:TB|TD|BT|RL|LR))?|graph\s+(?:TB|TD|BT|RL|LR)|sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|erDiagram|gantt|pie(?:\s+(?:showData|title\b|"))?|journey|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|sankey-beta|xychart-beta|block-beta|packet-beta|kanban|architecture-beta|radar-beta|treemap-beta|zenuml|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment)(?:\s|$|:)/.test(
+      firstMermaidLine
+    )
+  ) {
+    return 'mermaid';
+  }
+
   // Markdown detection
   const mdRegex = /^(?:#{1,6}\s+|```|---\s*$|>\s+|[-*+]\s+\[[ xX]\]|\|.+\|)/m;
   if (mdRegex.test(trimmedHead)) {
@@ -665,6 +699,8 @@ export function detectCodeLanguage(filename: string): string {
     case 'cmake':
       return 'cmake';
     case 'tex':
+    case 'latex':
+    case 'ltx':
     case 'bib':
       return 'latex';
     case 'diff':
@@ -818,6 +854,13 @@ export function getMimeType(filename: string, kind: FileKind): string {
     case 'html':
     case 'htm':
       return 'text/html;charset=utf-8';
+    case 'mmd':
+    case 'mermaid':
+      return 'text/vnd.mermaid;charset=utf-8';
+    case 'tex':
+    case 'latex':
+    case 'ltx':
+      return 'application/x-tex;charset=utf-8';
     case 'csv':
       return 'text/csv;charset=utf-8';
     case 'json':
@@ -1260,6 +1303,8 @@ export function detectFileKind(name: string, buffer: ArrayBuffer): {
       (mapped === 'code' ||
         mapped === 'log' ||
         mapped === 'markdown' ||
+        mapped === 'mermaid' ||
+        mapped === 'latex' ||
         mapped === 'subtitle' ||
         mapped === 'record') &&
       isLikelyBinaryBytes(head)
@@ -1304,7 +1349,9 @@ export const FORMAT_META: Record<
   pdf: { label: 'PDF Document', shortLabel: 'PDF', description: 'Portable Document Format' },
   ofd: { label: 'OFD Document (.ofd)', shortLabel: 'OFD', description: 'Open Fixed-layout Document (GB/T 33190)' },
   epub: { label: 'E-Book (.epub/.mobi/.azw3/.fb2)', shortLabel: 'BOOK', description: 'EPUB, MOBI, AZW3/KF8 and FictionBook e-books' },
-  markdown: { label: 'Markdown', shortLabel: 'MD', description: 'Markdown documents with math' },
+  markdown: { label: 'Markdown', shortLabel: 'MD', description: 'Markdown documents with math and Mermaid diagrams' },
+  mermaid: { label: 'Mermaid Diagram (.mmd/.mermaid)', shortLabel: 'MMD', description: 'Mermaid flowcharts, sequence, class, ER, Gantt & mindmap diagrams' },
+  latex: { label: 'LaTeX Document (.tex/.latex)', shortLabel: 'TEX', description: 'LaTeX papers and notes with KaTeX math, outline and cross-references' },
   notebook: { label: 'Jupyter Notebook (.ipynb)', shortLabel: 'IPYNB', description: 'Jupyter code, markdown and outputs' },
   xmind: { label: 'XMind Map (.xmind)', shortLabel: 'XMIND', description: 'Interactive XMind mind maps & outlines' },
   subtitle: { label: 'Subtitles (.srt/.vtt)', shortLabel: 'SUB', description: 'SRT and WebVTT subtitle tracks' },
@@ -1331,6 +1378,8 @@ export const SWITCHABLE_TEXT_KINDS: FileKind[] = [
   'json',
   'log',
   'markdown',
+  'mermaid',
+  'latex',
   'notebook',
   'subtitle',
   'har',

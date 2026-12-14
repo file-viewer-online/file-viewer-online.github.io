@@ -92,6 +92,40 @@ function extractFrontmatter(raw: string): {
   };
 }
 
+export function renderLatexMath(
+  expr: string,
+  displayMode: boolean,
+  macros?: Record<string, string>
+): string {
+  const normalized = expr
+    .trim()
+    .replace(
+      /\\begin\{multline(\*?)\}([\s\S]*?)\\end\{multline\1\}/g,
+      '\\begin{gather$1}$2\\end{gather$1}'
+    )
+    .replace(
+      /\\begin\{eqnarray(\*?)\}([\s\S]*?)\\end\{eqnarray\1\}/g,
+      '\\begin{align$1}$2\\end{align$1}'
+    )
+    .replace(
+      /\\begin\{flalign(\*?)\}([\s\S]*?)\\end\{flalign\1\}/g,
+      '\\begin{align$1}$2\\end{align$1}'
+    )
+    .replace(
+      /\\begin\{alignat(\*?)\}\{[^}]*\}([\s\S]*?)\\end\{alignat\1\}/g,
+      '\\begin{align$1}$2\\end{align$1}'
+    )
+    .replace(/\\label\{[^{}]*\}/g, '');
+
+  return katex.renderToString(normalized, {
+    output: 'html',
+    displayMode,
+    throwOnError: false,
+    strict: 'ignore',
+    ...(macros ? { macros } : {}),
+  });
+}
+
 function protectMath(markdown: string): {
   text: string;
   placeholders: Map<string, string>;
@@ -100,34 +134,51 @@ function protectMath(markdown: string): {
   let counter = 0;
 
   // Split by fenced code blocks and inline code so we never alter code literals
-  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  const segments = markdown.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
   const transformed = segments.map((seg, idx) => {
     if (idx % 2 === 1) return seg;
 
-    // Display math $$...$$
-    let out = seg.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => {
+    const pushDisplay = (expr: string) => {
       const token = `DV_MATH_BLOCK_${counter++}_END`;
-      const rendered = katex.renderToString(expr.trim(), {
-        output: 'html',
-        displayMode: true,
-        throwOnError: false,
-      });
+      const rendered = renderLatexMath(expr, true);
       placeholders.set(token, `<div class="katex-display-wrap">${rendered}</div>`);
       return `\n\n${token}\n\n`;
+    };
+
+    // Display math $$...$$
+    let out = seg.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => pushDisplay(expr));
+
+    // Display math \[...\]
+    out = out.replace(/(?<!\\)\\\[([\s\S]+?)\\\]/g, (_m, expr: string) => pushDisplay(expr));
+
+    // Top-level LaTeX math environments (\begin{equation}, \begin{align*}, etc.)
+    out = out.replace(
+      /\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|eqnarray\*?|flalign\*?|alignat\*?|CD)\}([\s\S]*?)\\end\{\1\}/g,
+      (full) => pushDisplay(full)
+    );
+
+    // Inline math \(...\)
+    out = out.replace(/(?<!\\)\\\(([^\n]+?)\\\)/g, (_m, expr: string) => {
+      const token = `DV_MATH_INLINE_${counter++}_END`;
+      const rendered = renderLatexMath(expr, false);
+      placeholders.set(token, rendered);
+      return token;
     });
 
     // Inline math $...$
     out = out.replace(/(?<!\\)\$([^\n$]+?)(?<!\\)\$/g, (_m, expr: string) => {
-      if (/^\s|\s$/.test(expr) || /^\d/.test(expr)) {
+      if (/^\s|\s$/.test(expr)) {
+        return `$${expr}$`;
+      }
+      if (/^\d+(?:[.,]\d+)*$/.test(expr)) {
+        return `$${expr}$`;
+      }
+      if (/^\d[\d.,]*\s+/.test(expr) && !/[=+\-*/^_\\<>]/.test(expr)) {
         // Avoid accidental currency like "$100 and $200"
         return `$${expr}$`;
       }
       const token = `DV_MATH_INLINE_${counter++}_END`;
-      const rendered = katex.renderToString(expr.trim(), {
-        output: 'html',
-        displayMode: false,
-        throwOnError: false,
-      });
+      const rendered = renderLatexMath(expr, false);
       placeholders.set(token, rendered);
       return token;
     });
@@ -194,6 +245,24 @@ export function renderMarkdown(raw: string): RenderedMarkdown {
 
   renderer.code = function (token: Tokens.Code): string {
     const rawLang = (token.lang ?? '').trim().split(/\s+/)[0].toLowerCase();
+    if (rawLang === 'mermaid') {
+      return `<div class="dv-mermaid-block is-loading">
+        <div class="dv-mermaid-bar">
+          <span class="dv-mermaid-badge">Mermaid</span>
+          <div class="dv-mermaid-actions">
+            <button type="button" class="dv-mermaid-btn" data-mmd-action="toggle" title="Toggle Mermaid source">Source</button>
+            <button type="button" class="dv-mermaid-btn" data-mmd-action="zoom" title="Enlarge diagram">Zoom</button>
+            <button type="button" class="dv-mermaid-btn" data-mmd-action="svg" title="Download SVG">SVG</button>
+            <button type="button" class="dv-mermaid-btn" data-mmd-action="png" title="Download PNG">PNG</button>
+            <button type="button" class="dv-mermaid-btn" data-mmd-action="copy" title="Copy Mermaid source">Copy</button>
+          </div>
+        </div>
+        <div class="dv-mermaid-canvas" aria-label="Mermaid diagram"><span class="dv-mermaid-loading">Rendering diagram…</span></div>
+        <div class="dv-mermaid-error" hidden></div>
+        <pre class="dv-mermaid-code"><code class="hljs language-mermaid">${escapeHtml(token.text)}</code></pre>
+      </div>\n`;
+    }
+
     const hasLang = Boolean(rawLang && hljs.getLanguage(rawLang));
     const highlighted = hasLang
       ? hljs.highlight(token.text, { language: rawLang }).value
@@ -258,6 +327,8 @@ export function renderMarkdown(raw: string): RenderedMarkdown {
       'fill',
       'd',
       'title',
+      'data-mmd-action',
+      'hidden',
     ],
   });
 

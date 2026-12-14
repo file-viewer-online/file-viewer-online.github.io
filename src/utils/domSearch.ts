@@ -23,7 +23,13 @@ export function applyDomHighlights(container: HTMLElement | null, query: string)
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
       const tag = parent.tagName;
-      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'MARK' || tag === 'BUTTON') {
+      if (
+        tag === 'SCRIPT' ||
+        tag === 'STYLE' ||
+        tag === 'MARK' ||
+        tag === 'BUTTON' ||
+        parent.closest('svg, .dv-mermaid-canvas')
+      ) {
         return NodeFilter.FILTER_REJECT;
       }
       if (!node.nodeValue || !testRegex.test(node.nodeValue)) {

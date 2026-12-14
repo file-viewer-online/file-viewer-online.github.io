@@ -30,7 +30,13 @@ import { applyDomHighlights, clearDomHighlights, focusDomMatch } from '../utils/
 import { decodeBuffer } from '../utils/encoding';
 import { formatBytes, formatNumber } from '../utils/formatBytes';
 import { hljs } from '../utils/hljs';
-import { renderMarkdown } from '../utils/markdownRenderer';
+import type { MermaidTheme } from '../utils/mermaidRenderer';
+import { renderLatexMath, renderMarkdown } from '../utils/markdownRenderer';
+
+function readDomTheme(): MermaidTheme {
+  if (typeof document === 'undefined') return 'light';
+  return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+}
 
 interface RawNbOutput {
   output_type?: string;
@@ -243,10 +249,24 @@ export default function NotebookViewer({
   const [query, setQuery] = useState('');
   const [matchCount, setMatchCount] = useState(0);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [theme, setTheme] = useState<MermaidTheme>(readDomTheme);
 
   const docRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const marksRef = useRef<HTMLElement[]>([]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      const next = readDomTheme();
+      setTheme((prev) => (prev === next ? prev : next));
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 960px)');
@@ -418,6 +438,19 @@ export default function NotebookViewer({
     }
   }, [activeMatchIdx]);
 
+  useEffect(() => {
+    if (mode !== 'notebook') return;
+    const container = docRef.current;
+    if (!container || !container.querySelector('.dv-mermaid-block')) return;
+    const ctrl = new AbortController();
+    void import('../utils/mermaidRenderer').then(({ hydrateMermaidBlocks }) => {
+      if (!ctrl.signal.aborted) {
+        void hydrateMermaidBlocks(container, { theme, signal: ctrl.signal });
+      }
+    });
+    return () => ctrl.abort();
+  }, [mode, visibleCells, renderedCells, theme]);
+
   // Keyboard J/K navigation across cells + Esc to close lightbox
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -460,6 +493,86 @@ export default function NotebookViewer({
     const nextIdx = (activeMatchIdx + delta + matchCount) % matchCount;
     setActiveMatchIdx(nextIdx);
     focusDomMatch(marksRef.current, nextIdx);
+  };
+
+  const handleNotebookClick = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    const mmdBtn = target?.closest('.dv-mermaid-btn') as HTMLButtonElement | null;
+    if (mmdBtn) {
+      e.stopPropagation();
+      const block = mmdBtn.closest('.dv-mermaid-block') as HTMLElement | null;
+      const action = mmdBtn.dataset.mmdAction;
+      if (!block || !action) return;
+
+      const sourceCode = block.querySelector('.dv-mermaid-code code')?.textContent ?? '';
+      const svgEl = block.querySelector('.dv-mermaid-canvas svg');
+      const allBlocks = Array.from(docRef.current?.querySelectorAll('.dv-mermaid-block') ?? []);
+      const diagramIdx = Math.max(0, allBlocks.indexOf(block)) + 1;
+      const baseName = `${stripExtension(tab.name)}-diagram-${diagramIdx}`;
+
+      if (action === 'toggle') {
+        const showSource = !block.classList.contains('is-source');
+        block.classList.toggle('is-source', showSource);
+        mmdBtn.textContent = showSource ? 'Diagram' : 'Source';
+      } else if (action === 'zoom') {
+        if (!svgEl) {
+          onNotify('Diagram is not rendered yet', 'warn');
+          return;
+        }
+        const rawSvg = svgEl.outerHTML;
+        void import('../utils/mermaidRenderer').then(({ ensureStandaloneSvg }) => {
+          const { svg } = ensureStandaloneSvg(rawSvg);
+          setLightboxSrc(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+        });
+      } else if (action === 'copy') {
+        if (!sourceCode) return;
+        void copyToClipboard(sourceCode).then((ok) =>
+          onNotify(ok ? 'Copied Mermaid source' : 'Failed to copy — check clipboard permissions')
+        );
+      } else if (action === 'svg') {
+        if (!svgEl) {
+          onNotify('Diagram is not rendered yet', 'warn');
+          return;
+        }
+        const rawSvg = svgEl.outerHTML;
+        void import('../utils/mermaidRenderer').then(({ ensureStandaloneSvg }) => {
+          const { svg } = ensureStandaloneSvg(rawSvg);
+          downloadBlob(svg, `${baseName}.svg`, 'image/svg+xml;charset=utf-8');
+          onNotify(`Downloaded ${baseName}.svg`);
+        });
+      } else if (action === 'png') {
+        if (!svgEl) {
+          onNotify('Diagram is not rendered yet', 'warn');
+          return;
+        }
+        const rawSvg = svgEl.outerHTML;
+        void import('../utils/mermaidRenderer')
+          .then(({ mermaidSvgToPngBlob }) => mermaidSvgToPngBlob(rawSvg, sourceCode, theme))
+          .then((blob) => {
+            downloadBlob(blob, `${baseName}.png`, 'image/png');
+            onNotify(`Downloaded ${baseName}.png`);
+          })
+          .catch(() => onNotify('Failed to export Mermaid PNG', 'warn'));
+      }
+      return;
+    }
+
+    const copyBtn = target?.closest('.dv-code-copy') as HTMLButtonElement | null;
+    if (copyBtn) {
+      e.stopPropagation();
+      const codeBlock = copyBtn.closest('.dv-codeblock');
+      const codeText = codeBlock?.querySelector('pre code')?.textContent ?? '';
+      if (!codeText) return;
+      void copyToClipboard(codeText).then((ok) => {
+        if (!ok) {
+          onNotify('Failed to copy — check clipboard permissions');
+          return;
+        }
+        copyBtn.classList.add('is-copied');
+        onNotify('Copied code cell block');
+        window.setTimeout(() => copyBtn.classList.remove('is-copied'), 1400);
+      });
+    }
   };
 
   const handleSelectHeading = (id: string) => {
@@ -591,6 +704,43 @@ export default function NotebookViewer({
         <div
           className="dv-jlab-html dv-prose"
           dangerouslySetInnerHTML={{ __html: cleanHtml }}
+        />
+      );
+    }
+    if (data['text/latex']) {
+      let expr = joinSource(data['text/latex']).trim();
+      let displayMode = true;
+      const blockDollar = expr.match(/^\$\$([\s\S]+)\$\$$/);
+      const blockBracket = expr.match(/^\\\[([\s\S]+)\\\]$/);
+      const inlineDollar = expr.match(/^\$([^\n]+)\$$/);
+      const inlineParen = expr.match(/^\\\(([^\n]+)\\\)$/);
+      if (blockDollar) {
+        expr = blockDollar[1];
+      } else if (blockBracket) {
+        expr = blockBracket[1];
+      } else if (inlineDollar) {
+        expr = inlineDollar[1];
+        displayMode = false;
+      } else if (inlineParen) {
+        expr = inlineParen[1];
+        displayMode = false;
+      }
+      const katexHtml = DOMPurify.sanitize(renderLatexMath(expr, displayMode), {
+        ADD_ATTR: ['style', 'aria-hidden'],
+      });
+      return (
+        <div
+          className={`dv-jlab-latex dv-prose ${displayMode ? 'is-display' : ''}`}
+          dangerouslySetInnerHTML={{ __html: katexHtml }}
+        />
+      );
+    }
+    if (data['text/markdown']) {
+      const mdOut = renderMarkdown(joinSource(data['text/markdown']));
+      return (
+        <div
+          className="dv-jlab-md dv-prose"
+          dangerouslySetInnerHTML={{ __html: mdOut.html }}
         />
       );
     }
@@ -821,7 +971,7 @@ export default function NotebookViewer({
           {mode === 'raw' ? (
             <pre className="dv-raw-paper">{decoded.text}</pre>
           ) : (
-            <div className="dv-jlab-notebook" ref={docRef}>
+            <div className="dv-jlab-notebook" ref={docRef} onClick={handleNotebookClick}>
               {visibleCells.length === 0 ? (
                 <div className="dv-state-box" style={{ minHeight: 200 }}>
                   <p>No notebook cells match the current filter.</p>

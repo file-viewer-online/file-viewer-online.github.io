@@ -118,6 +118,8 @@ const JsonViewer = lazyWithRetry(loadJsonViewer);
 const LogViewer = lazyWithRetry(() => import('./viewers/LogViewer'));
 const DocViewer = lazyWithRetry(() => import('./viewers/DocViewer'));
 const MarkdownViewer = lazyWithRetry(() => import('./viewers/MarkdownViewer'));
+const MermaidViewer = lazyWithRetry(() => import('./viewers/MermaidViewer'));
+const LatexViewer = lazyWithRetry(() => import('./viewers/LatexViewer'));
 const CodeViewer = lazyWithRetry(loadCodeViewer);
 const ZipViewer = lazyWithRetry(() => import('./viewers/ZipViewer'));
 const PdfViewer = lazyWithRetry(loadPdfViewer);
@@ -247,6 +249,10 @@ function extForKind(kind: FileKind): string {
       return 'psd';
     case 'markdown':
       return 'md';
+    case 'mermaid':
+      return 'mmd';
+    case 'latex':
+      return 'tex';
     case 'docx':
       return 'docx';
     case 'doc':
@@ -1449,6 +1455,10 @@ export default function App() {
         return <EpubViewer key={tab.id} {...props} />;
       case 'markdown':
         return <MarkdownViewer key={tab.id} {...props} />;
+      case 'mermaid':
+        return <MermaidViewer key={tab.id} {...props} />;
+      case 'latex':
+        return <LatexViewer key={tab.id} {...props} />;
       case 'notebook':
         return <NotebookViewer key={tab.id} {...props} />;
       case 'xmind':

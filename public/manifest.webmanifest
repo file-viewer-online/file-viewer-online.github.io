@@ -39,7 +39,7 @@
         "application/json": [".json", ".jsonl", ".ndjson", ".geojson", ".har"],
         "text/markdown": [".md", ".markdown", ".mdx", ".qmd", ".rmd"],
         "text/html": [".html", ".htm"],
-        "text/plain": [".log", ".txt", ".yaml", ".yml", ".toml", ".xml", ".sql", ".py", ".ts", ".js", ".srt", ".vtt"],
+        "text/plain": [".log", ".txt", ".yaml", ".yml", ".toml", ".xml", ".sql", ".py", ".ts", ".js", ".mmd", ".mermaid", ".tex", ".latex", ".srt", ".vtt"],
         "text/calendar": [".ics", ".ical"],
         "text/vcard": [".vcf", ".vcard"],
         "message/rfc822": [".eml", ".mhtml", ".mht"],

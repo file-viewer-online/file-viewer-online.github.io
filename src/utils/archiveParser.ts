@@ -150,6 +150,13 @@ export function inferKindFromPath(path: string): FileKind {
     case 'qmd':
     case 'rmd':
       return 'markdown';
+    case 'mmd':
+    case 'mermaid':
+      return 'mermaid';
+    case 'tex':
+    case 'latex':
+    case 'ltx':
+      return 'latex';
     case 'psd':
       return 'psd';
     case 'png':

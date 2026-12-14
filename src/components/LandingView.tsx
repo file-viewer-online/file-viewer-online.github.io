@@ -152,9 +152,9 @@ export function LandingView({
             subtitle cue lists.
           </li>
           <li>
-            <strong>Archives, Hex/Binary, JSON, Markdown &amp; Code (.zip, .skill, .7z, .rar, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst, .gz, .bz2, .xz, .zst, .cab, .bin, .exe, .elf, .wasm, .json, .log, .md, .eml, .ics, .vcf, .mhtml, .html, .har, 40+ code languages).</strong>{' '}
+            <strong>Archives, Hex/Binary, JSON, Markdown, Mermaid, LaTeX &amp; Code (.zip, .skill, .7z, .rar, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst, .gz, .bz2, .xz, .zst, .cab, .bin, .exe, .elf, .wasm, .json, .log, .md, .mmd, .tex, .eml, .ics, .vcf, .mhtml, .html, .har, 40+ code languages).</strong>{' '}
             Encrypted archive unlock, read-only Hex + ASCII dump with Magic Bytes identification,
-            Data Inspector, Strings &amp; Entropy/SHA-256 overview, HTTP HAR waterfalls, syntax
+            Data Inspector, Strings &amp; Entropy/SHA-256 overview, HTTP HAR waterfalls, Mermaid diagrams &amp; KaTeX math, LaTeX paper preview, syntax
             highlighting, and sandboxed HTML previews.
           </li>
         </ul>

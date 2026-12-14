@@ -14,6 +14,7 @@ import {
   Film,
   Folder,
   FolderOpen,
+  GitBranch,
   Image as ImageIcon,
   Loader2,
   MapPin,
@@ -90,7 +91,10 @@ function renderKindIcon(kind: FileKind) {
       return <MapPin {...props} />;
     case 'epub':
       return <BookOpen {...props} />;
+    case 'mermaid':
+      return <GitBranch {...props} />;
     case 'markdown':
+    case 'latex':
     case 'docx':
     case 'doc':
     case 'pdf':
