@@ -1036,6 +1036,30 @@
   vertical-align: middle;
 }
 
+.markdown-body img.dv-md-local-img.is-loading {
+  opacity: 0.4;
+}
+
+.markdown-body img.dv-md-local-img.is-missing {
+  display: none;
+}
+
+.markdown-body .dv-md-img-missing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 4px 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-strong, #cbd5e1);
+  background: var(--bg-subtle, rgba(127, 127, 127, 0.08));
+  color: var(--fg-muted, #64748b);
+  font-size: 12.5px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
 .markdown-body del {
   color: var(--gh-fg-muted);
 }

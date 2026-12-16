@@ -53,6 +53,7 @@ import {
 import { formatBytes, formatNumber } from './utils/formatBytes';
 import { releaseActiveMedia, restoreActiveMedia } from './utils/mediaTeardown';
 import { purgeLegacySessionStorage } from './utils/sessionStore';
+import { resolveMarkdownAsset } from './utils/workspaceResolve';
 
 const CHUNK_RELOAD_KEY = 'fvo-chunk-reload-ts';
 
@@ -1430,6 +1431,14 @@ export default function App() {
       searchInputRef,
       onOpenGeneratedFile: openValidatedBuffer,
       onMediaBusyChange: handleMediaBusyChange,
+      resolveAsset: (rawSrc: string) =>
+        resolveMarkdownAsset(rawSrc, {
+          workspace: workspaceRef.current,
+          tabs: tabsRef.current,
+          fromWorkspacePath: tab.workspacePath,
+        }),
+      hasWorkspace: workspace !== null,
+      assetContextKey: `${workspace?.id ?? ''}:${workspace?.entries.length ?? 0}:${tabs.length}`,
     };
 
     switch (tab.kind) {

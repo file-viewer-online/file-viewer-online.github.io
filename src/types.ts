@@ -88,6 +88,9 @@ export interface ViewerProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onOpenGeneratedFile?: (name: string, buffer: ArrayBuffer) => void;
   onMediaBusyChange?: (busy: boolean) => void;
+  resolveAsset?: (rawSrc: string) => Promise<{ blob: Blob; name: string } | null>;
+  hasWorkspace?: boolean;
+  assetContextKey?: string;
 }
 
 export interface LaunchFileHandle {

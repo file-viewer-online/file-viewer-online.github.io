@@ -25,6 +25,7 @@ import { formatNumber } from '../utils/formatBytes';
 import { highlightMatches } from '../utils/highlightText';
 import type { MermaidTheme } from '../utils/mermaidRenderer';
 import { renderMarkdown } from '../utils/markdownRenderer';
+import { hydrateLocalMarkdownImages } from '../utils/workspaceResolve';
 
 type MdMode = 'preview' | 'raw';
 
@@ -44,6 +45,9 @@ export default function MarkdownViewer({
   onChangeEncoding,
   onNotify,
   searchInputRef,
+  resolveAsset,
+  hasWorkspace,
+  assetContextKey,
 }: ViewerProps) {
   const [mode, setMode] = useState<MdMode>('preview');
   const [showToc, setShowToc] = useState(() =>
@@ -137,6 +141,20 @@ export default function MarkdownViewer({
     });
     return () => observer.disconnect();
   }, []);
+
+  const resolveAssetRef = useRef(resolveAsset);
+  resolveAssetRef.current = resolveAsset;
+
+  useEffect(() => {
+    if (mode !== 'preview') return;
+    const container = proseContainerRef.current;
+    if (!container) return;
+    return hydrateLocalMarkdownImages(
+      container,
+      (rawSrc) => resolveAssetRef.current?.(rawSrc) ?? Promise.resolve(null),
+      { hasWorkspace }
+    );
+  }, [mode, rendered.html, hasWorkspace, assetContextKey, tab.workspacePath]);
 
   useEffect(() => {
     if (mode !== 'preview') return;
@@ -320,10 +338,20 @@ export default function MarkdownViewer({
   };
 
   const downloadHtml = () => {
-    const bodyHtml =
-      mode === 'preview' && proseContainerRef.current && !query.trim()
-        ? proseContainerRef.current.innerHTML
-        : rendered.html;
+    let bodyHtml = rendered.html;
+    if (mode === 'preview' && proseContainerRef.current && !query.trim()) {
+      const clone = proseContainerRef.current.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll<HTMLImageElement>('img[data-local-src]').forEach((img) => {
+        const orig = img.getAttribute('data-local-src');
+        if (orig) {
+          img.setAttribute('src', orig);
+        }
+        img.removeAttribute('data-local-src');
+        img.classList.remove('dv-md-local-img', 'is-loading', 'is-missing');
+      });
+      clone.querySelectorAll('.dv-md-img-missing').forEach((el) => el.remove());
+      bodyHtml = clone.innerHTML;
+    }
     const htmlDoc = `<!doctype html>
 <html lang="en">
 <head>

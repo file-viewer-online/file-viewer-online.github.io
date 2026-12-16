@@ -32,6 +32,7 @@ import { formatBytes, formatNumber } from '../utils/formatBytes';
 import { hljs } from '../utils/hljs';
 import type { MermaidTheme } from '../utils/mermaidRenderer';
 import { renderLatexMath, renderMarkdown } from '../utils/markdownRenderer';
+import { hydrateLocalMarkdownImages } from '../utils/workspaceResolve';
 
 function readDomTheme(): MermaidTheme {
   if (typeof document === 'undefined') return 'light';
@@ -232,6 +233,9 @@ export default function NotebookViewer({
   onChangeEncoding,
   onNotify,
   searchInputRef,
+  resolveAsset,
+  hasWorkspace,
+  assetContextKey,
 }: ViewerProps) {
   const [mode, setMode] = useState<'notebook' | 'raw'>('notebook');
   const [showOutputs, setShowOutputs] = useState(true);
@@ -437,6 +441,20 @@ export default function NotebookViewer({
       focusDomMatch(marksRef.current, idx);
     }
   }, [activeMatchIdx]);
+
+  const resolveAssetRef = useRef(resolveAsset);
+  resolveAssetRef.current = resolveAsset;
+
+  useEffect(() => {
+    if (mode !== 'notebook') return;
+    const container = docRef.current;
+    if (!container) return;
+    return hydrateLocalMarkdownImages(
+      container,
+      (rawSrc) => resolveAssetRef.current?.(rawSrc) ?? Promise.resolve(null),
+      { hasWorkspace }
+    );
+  }, [mode, visibleCells, renderedCells, hasWorkspace, assetContextKey, tab.workspacePath]);
 
   useEffect(() => {
     if (mode !== 'notebook') return;

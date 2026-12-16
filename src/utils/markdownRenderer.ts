@@ -3,6 +3,7 @@ import katex from 'katex';
 import { Marked, Renderer, type Tokens } from 'marked';
 import type { TocHeading } from '../types';
 import { hljs } from './hljs';
+import { isExternalOrInlineSrc } from './workspaceResolve';
 
 export interface FrontmatterItem {
   key: string;
@@ -126,6 +127,81 @@ export function renderLatexMath(
   });
 }
 
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)(?:[?#][^)\s]*)?$/i;
+
+function preprocessMarkdownImages(seg: string): string {
+  // 1. Obsidian-style wiki-link images: ![[path/to/img.png]] or ![[img.png|300]] or ![[img.png|alt]]
+  let out = seg.replace(/!\[\[([^\]\n|]+?)(?:\|([^\]\n]*))?\]\]/g, (full, rawTarget: string, rawPipe?: string) => {
+    const target = rawTarget.trim();
+    if (!IMAGE_EXT_RE.test(target)) return full;
+    const pipe = (rawPipe ?? '').trim();
+    if (/^\d+(?:x\d+)?$/i.test(pipe)) {
+      const [w, h] = pipe.toLowerCase().split('x');
+      const alt = target.split(/[\\/]/).pop() ?? target;
+      const attrs = [
+        `src="${escapeHtml(target)}"`,
+        `alt="${escapeHtml(alt)}"`,
+        w ? `width="${escapeHtml(w)}"` : '',
+        h ? `height="${escapeHtml(h)}"` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `<img ${attrs} />`;
+    }
+    const alt = pipe || target.split(/[\\/]/).pop() || target;
+    return `![${alt}](<${target}>)`;
+  });
+
+  // 2. Standard Markdown images with unencoded spaces in path: ![alt](my folder/pic 1.png)
+  out = out.replace(/!\[([^\]\n]*)\]\(([^)<>\n"]+)\)/g, (full, alt: string, dest: string) => {
+    const trimmed = dest.trim();
+    if (!/\s/.test(trimmed)) return full;
+    // Skip if it looks like `url "title"` or `url 'title'`
+    if (/\s+["']/.test(trimmed)) return full;
+    if (!IMAGE_EXT_RE.test(trimmed)) return full;
+    return `![${alt}](<${trimmed}>)`;
+  });
+
+  return out;
+}
+
+function rewriteSanitizedHtmlImages(html: string): string {
+  return html.replace(/<img\b([^>]*)>/gi, (full, rawAttrs: string) => {
+    // Already rewritten by renderer.image
+    if (/\bdata-local-src\s*=/i.test(rawAttrs)) return full;
+
+    const srcMatch = rawAttrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    if (!srcMatch) return full;
+
+    const rawSrc = (srcMatch[1] ?? srcMatch[2] ?? '').trim();
+    if (!rawSrc) return full;
+
+    if (isExternalOrInlineSrc(rawSrc)) {
+      let attrs = rawAttrs;
+      if (!/\breferrerpolicy\s*=/i.test(attrs)) {
+        attrs += ' referrerpolicy="no-referrer"';
+      }
+      if (!/\bloading\s*=/i.test(attrs)) {
+        attrs += ' loading="lazy"';
+      }
+      return `<img${attrs}>`;
+    }
+
+    // Rewrite relative/local raw HTML <img src="..."> to data-local-src to avoid premature 404s
+    let attrs = rawAttrs.replace(/\bsrc\s*=\s*(?:"[^"]*"|'[^']*')/i, (m) =>
+      m.replace(/^\s*src\b/i, 'data-local-src')
+    );
+    if (/\bclass\s*=\s*"([^"]*)"/i.test(attrs)) {
+      attrs = attrs.replace(/\bclass\s*=\s*"([^"]*)"/i, (_m, cls: string) => `class="${cls} dv-md-local-img is-loading"`);
+    } else if (/\bclass\s*=\s*'([^']*)'/i.test(attrs)) {
+      attrs = attrs.replace(/\bclass\s*=\s*'([^']*)'/i, (_m, cls: string) => `class="${cls} dv-md-local-img is-loading"`);
+    } else {
+      attrs += ' class="dv-md-local-img is-loading"';
+    }
+    return `<img${attrs}>`;
+  });
+}
+
 function protectMath(markdown: string): {
   text: string;
   placeholders: Map<string, string>;
@@ -146,7 +222,7 @@ function protectMath(markdown: string): {
     };
 
     // Display math $$...$$
-    let out = seg.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => pushDisplay(expr));
+    let out = preprocessMarkdownImages(seg).replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => pushDisplay(expr));
 
     // Display math \[...\]
     out = out.replace(/(?<!\\)\\\[([\s\S]+?)\\\]/g, (_m, expr: string) => pushDisplay(expr));
@@ -295,6 +371,17 @@ export function renderMarkdown(raw: string): RenderedMarkdown {
     return `<a href="${href}"${titleAttr}${external}>${inner}</a>`;
   };
 
+  renderer.image = function (token: Tokens.Image): string {
+    const href = (token.href ?? '').trim();
+    const alt = escapeHtml(token.text ?? '');
+    const titleAttr = token.title ? ` title="${escapeHtml(token.title)}"` : '';
+
+    if (isExternalOrInlineSrc(href)) {
+      return `<img src="${escapeHtml(href)}" alt="${alt}"${titleAttr} loading="lazy" decoding="async" referrerpolicy="no-referrer" />`;
+    }
+    return `<img data-local-src="${escapeHtml(href)}" alt="${alt}"${titleAttr} class="dv-md-local-img is-loading" loading="lazy" decoding="async" />`;
+  };
+
   const marked = new Marked({
     gfm: true,
     breaks: false,
@@ -308,29 +395,36 @@ export function renderMarkdown(raw: string): RenderedMarkdown {
     rawHtml = rawHtml.replaceAll(token, rendered);
   }
 
-  const sanitized = DOMPurify.sanitize(rawHtml, {
-    ADD_TAGS: ['button', 'input', 'details', 'summary', 'kbd', 'svg', 'path', 'picture', 'source'],
-    ADD_ATTR: [
-      'type',
-      'checked',
-      'disabled',
-      'aria-hidden',
-      'aria-label',
-      'style',
-      'target',
-      'rel',
-      'open',
-      'align',
-      'viewBox',
-      'width',
-      'height',
-      'fill',
-      'd',
-      'title',
-      'data-mmd-action',
-      'hidden',
-    ],
-  });
+  const sanitized = rewriteSanitizedHtmlImages(
+    DOMPurify.sanitize(rawHtml, {
+      ADD_TAGS: ['button', 'input', 'details', 'summary', 'kbd', 'svg', 'path', 'picture', 'source'],
+      ADD_ATTR: [
+        'type',
+        'checked',
+        'disabled',
+        'aria-hidden',
+        'aria-label',
+        'style',
+        'target',
+        'rel',
+        'open',
+        'align',
+        'viewBox',
+        'width',
+        'height',
+        'fill',
+        'd',
+        'title',
+        'data-mmd-action',
+        'data-local-src',
+        'referrerpolicy',
+        'loading',
+        'decoding',
+        'srcset',
+        'hidden',
+      ],
+    })
+  );
 
   const wordCount = countWords(body);
   const readingMinutes = Math.max(1, Math.ceil(wordCount / 320));
